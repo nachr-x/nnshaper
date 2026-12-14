@@ -190,6 +190,55 @@ enum SpeedFormatter {
         }
     }
 
+    static func formatLimitBadgeRate(_ bytesPerSec: UInt64, unit: SpeedUnit) -> String {
+        switch unit {
+        case .bytesPerSec:
+            if bytesPerSec == 0 {
+                return "0 B/s"
+            }
+            let val = Double(bytesPerSec)
+            if val < 1024 {
+                return "\(formatCleanDecimal(val, maxDecimals: 0)) B/s"
+            } else if val < 1024 * 1024 {
+                return "\(formatCleanDecimal(val / 1024.0, maxDecimals: 0)) KB/s"
+            } else if val < 1024 * 1024 * 1024 {
+                return "\(formatCleanDecimal(val / (1024.0 * 1024.0), maxDecimals: 1)) MB/s"
+            } else {
+                return "\(formatCleanDecimal(val / (1024.0 * 1024.0 * 1024.0), maxDecimals: 2)) GB/s"
+            }
+        case .bitsPerSec:
+            if bytesPerSec == 0 {
+                return "0 bps"
+            }
+            let bits = Double(bytesPerSec) * 8.0
+            if bits < 1_000 {
+                return "\(formatCleanDecimal(bits, maxDecimals: 0)) bps"
+            } else if bits < 1_000_000 {
+                return "\(formatCleanDecimal(bits / 1_000.0, maxDecimals: 0)) Kbps"
+            } else if bits < 1_000_000_000 {
+                return "\(formatCleanDecimal(bits / 1_000_000.0, maxDecimals: 1)) Mbps"
+            } else {
+                return "\(formatCleanDecimal(bits / 1_000_000_000.0, maxDecimals: 2)) Gbps"
+            }
+        }
+    }
+
+    private static func formatCleanDecimal(_ value: Double, maxDecimals: Int) -> String {
+        if maxDecimals <= 0 {
+            return String(format: "%.0f", value)
+        }
+        let formatted = String(format: "%.\(maxDecimals)f", value)
+        guard formatted.contains(".") else { return formatted }
+        var trimmed = formatted
+        while trimmed.hasSuffix("0") {
+            trimmed.removeLast()
+        }
+        if trimmed.hasSuffix(".") {
+            trimmed.removeLast()
+        }
+        return trimmed
+    }
+
     static func formatDisplayRate(
         _ bytesPerSec: UInt64,
         unit: SpeedUnit = .bytesPerSec,

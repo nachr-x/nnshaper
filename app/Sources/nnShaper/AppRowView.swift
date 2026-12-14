@@ -95,15 +95,9 @@ struct AppRowView: View {
 
                     if app.isBlocked {
                         badgeView(text: "Blocked", bg: Theme.blockedContainer, fg: Theme.onBlockedContainer)
-                    } else if let dl = app.rule?.downloadLimitBps {
+                    } else if let text = limitBadgeText {
                         badgeView(
-                            text: "\(SpeedFormatter.formatRate(dl, unit: speedUnit)) Cap",
-                            bg: Theme.throttledContainer,
-                            fg: Theme.onThrottledContainer
-                        )
-                    } else if let ul = app.rule?.uploadLimitBps {
-                        badgeView(
-                            text: "↑ \(SpeedFormatter.formatRate(ul, unit: speedUnit)) Cap",
+                            text: text,
                             bg: Theme.throttledContainer,
                             fg: Theme.onThrottledContainer
                         )
@@ -471,10 +465,24 @@ struct AppRowView: View {
         }
     }
 
+    private var limitBadgeText: String? {
+        guard let rule = app.rule, !rule.blocked else { return nil }
+        var parts: [String] = []
+        if let dl = rule.downloadLimitBps {
+            parts.append("↓ \(SpeedFormatter.formatLimitBadgeRate(dl, unit: speedUnit))")
+        }
+        if let ul = rule.uploadLimitBps {
+            parts.append("↑ \(SpeedFormatter.formatLimitBadgeRate(ul, unit: speedUnit))")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     private func badgeView(text: String, bg: Color, fg: Color) -> some View {
         Text(text)
             .font(.system(size: 10, weight: .semibold, design: .monospaced))
             .monospacedDigit()
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(bg)
