@@ -1,0 +1,11 @@
+# macOS
+.DS_Store
+
+# Build & packaging outputs
+build/
+daemon/target/
+app/.build/
+app/.swiftpm/
+.swiftpm/
+*.xcodeproj/
+*.xcworkspace/

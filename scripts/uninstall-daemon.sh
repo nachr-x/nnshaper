@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "${EUID}" -ne 0 ]]; then
+  echo "Please run as root (sudo bash $0)" >&2
+  exit 1
+fi
+
+PLIST_PATH="/Library/LaunchDaemons/dev.nachr.nnshaperd.plist"
+BIN_DEST="/usr/local/bin/nnshaperd"
+
+launchctl bootout system/dev.nachr.nnshaperd >/dev/null 2>&1 || true
+rm -f "${PLIST_PATH}" "${BIN_DEST}" /var/run/nnshaper.sock
+
+echo "nnshaperd uninstalled."

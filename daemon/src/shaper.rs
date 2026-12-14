@@ -1,0 +1,431 @@
+use std::collections::{BTreeSet, HashMap};
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+use crate::ffi;
+use crate::protocol::AppRule;
+
+const PF_ANCHOR: &str = "com.apple/nnshaper";
+const PIPE_BASE: u32 = 200;
+
+#[derive(Debug, Clone)]
+pub struct ResolvedAppPorts {
+    pub app_id: String,
+    pub tcp_ports: BTreeSet<u16>,
+    pub udp_ports: BTreeSet<u16>,
+}
+
+#[derive(Debug)]
+pub struct ShaperEngine {
+    pub enabled: bool,
+    pub available: bool,
+    pub rules: HashMap<String, AppRule>,
+    /// app_id -> base pipe id (download = base, upload = base + 1)
+    pipe_allocs: HashMap<String, u32>,
+    next_pipe_slot: u32,
+    /// pipe_id -> configured kbit/s
+    active_pipe_kbits: HashMap<u32, u64>,
+    pf_token: Option<String>,
+    last_ruleset: String,
+    pub active_ports_by_app: HashMap<String, usize>,
+}
+
+impl ShaperEngine {
+    pub fn new(no_pf: bool) -> Self {
+        let available = !no_pf && ffi::is_root();
+        Self {
+            enabled: true,
+            available,
+            rules: HashMap::new(),
+            pipe_allocs: HashMap::new(),
+            next_pipe_slot: 0,
+            active_pipe_kbits: HashMap::new(),
+            pf_token: None,
+            last_ruleset: String::new(),
+            active_ports_by_app: HashMap::new(),
+        }
+    }
+
+    pub fn set_rule(&mut self, rule: AppRule) {
+        if !rule.blocked && rule.download_limit_bps.is_none() && rule.upload_limit_bps.is_none() {
+            self.rules.remove(&rule.app_id);
+        } else {
+            self.rules.insert(rule.app_id.clone(), rule);
+        }
+    }
+
+    pub fn reset_all(&mut self) {
+        self.rules.clear();
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+    }
+
+    fn alloc_pipe_base(&mut self, app_id: &str) -> u32 {
+        if let Some(&base) = self.pipe_allocs.get(app_id) {
+            return base;
+        }
+        let base = PIPE_BASE + self.next_pipe_slot * 2;
+        self.next_pipe_slot += 1;
+        self.pipe_allocs.insert(app_id.to_string(), base);
+        base
+    }
+
+    /// Synchronizes live sockets for ruled apps and updates dnctl pipes + pf anchor only on changes.
+    pub fn sync(&mut self, app_pids: &HashMap<String, Vec<i32>>) {
+        let mut ports_cache: Vec<ResolvedAppPorts> = Vec::new();
+        self.active_ports_by_app.clear();
+
+        // Sort app_ids deterministically so rendered pf rules are stable
+        let mut app_ids: Vec<String> = self.rules.keys().cloned().collect();
+        app_ids.sort();
+
+        for app_id in &app_ids {
+            let mut tcp_ports = BTreeSet::new();
+            let mut udp_ports = BTreeSet::new();
+            if let Some(pids) = app_pids.get(app_id) {
+                for &pid in pids {
+                    for entry in ffi::pid_inet_ports(pid) {
+                        if entry.local_port == 0 {
+                            continue;
+                        }
+                        if entry.proto == 6 {
+                            tcp_ports.insert(entry.local_port);
+                        } else if entry.proto == 17 {
+                            udp_ports.insert(entry.local_port);
+                        }
+                    }
+                }
+            }
+            let total = tcp_ports.len() + udp_ports.len();
+            self.active_ports_by_app.insert(app_id.clone(), total);
+            ports_cache.push(ResolvedAppPorts {
+                app_id: app_id.clone(),
+                tcp_ports,
+                udp_ports,
+            });
+        }
+
+        if !self.available {
+            return;
+        }
+
+        if !self.enabled || self.rules.is_empty() {
+            self.clear_pf_anchor();
+            return;
+        }
+
+        // Ensure pipes are allocated & configured for throttled apps
+        let mut desired_pipes: HashMap<u32, u64> = HashMap::new();
+        let mut pipe_map: HashMap<String, (Option<u32>, Option<u32>)> = HashMap::new();
+
+        for app_id in &app_ids {
+            let Some((blocked, dl_bps, ul_bps)) = self
+                .rules
+                .get(app_id)
+                .map(|r| (r.blocked, r.download_limit_bps, r.upload_limit_bps))
+            else {
+                continue;
+            };
+            if blocked {
+                continue;
+            }
+            let base = self.alloc_pipe_base(app_id);
+            let dl_pipe = dl_bps.map(|bps| {
+                let kbit = bps_to_kbit(bps);
+                desired_pipes.insert(base, kbit);
+                base
+            });
+            let ul_pipe = ul_bps.map(|bps| {
+                let kbit = bps_to_kbit(bps);
+                desired_pipes.insert(base + 1, kbit);
+                base + 1
+            });
+            pipe_map.insert(app_id.clone(), (dl_pipe, ul_pipe));
+        }
+
+        // Apply dnctl pipe changes dynamically without reloading pf rules
+        for (pipe_id, kbit) in &desired_pipes {
+            if self.active_pipe_kbits.get(pipe_id) != Some(kbit) {
+                if configure_dnctl_pipe(*pipe_id, *kbit) {
+                    self.active_pipe_kbits.insert(*pipe_id, *kbit);
+                }
+            }
+        }
+
+        // Render and apply pf ruleset if changed
+        let ruleset = render_pf_ruleset(&ports_cache, &self.rules, &pipe_map);
+        if ruleset != self.last_ruleset {
+            if ruleset.is_empty() {
+                self.clear_pf_anchor();
+            } else {
+                self.ensure_pf_enabled();
+                if load_pf_anchor(&ruleset) {
+                    self.last_ruleset = ruleset;
+                }
+            }
+        }
+    }
+
+    fn ensure_pf_enabled(&mut self) {
+        if self.pf_token.is_some() {
+            return;
+        }
+        if let Ok(out) = Command::new("/sbin/pfctl").arg("-E").output() {
+            let combined = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            for line in combined.lines() {
+                if line.contains("Token") {
+                    if let Some(tok) = line.split_whitespace().last() {
+                        if !tok.is_empty() {
+                            self.pf_token = Some(tok.to_string());
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn clear_pf_anchor(&mut self) {
+        if !self.last_ruleset.is_empty() {
+            let _ = Command::new("/sbin/pfctl")
+                .args(["-a", PF_ANCHOR, "-F", "all"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            self.last_ruleset.clear();
+        }
+    }
+
+    pub fn shutdown(&mut self) {
+        if !self.available {
+            return;
+        }
+        let _ = Command::new("/sbin/pfctl")
+            .args(["-a", PF_ANCHOR, "-F", "all"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        self.last_ruleset.clear();
+
+        let pipe_ids: Vec<u32> = self.active_pipe_kbits.keys().copied().collect();
+        for pipe_id in pipe_ids {
+            let _ = Command::new("/usr/sbin/dnctl")
+                .args(["pipe", &pipe_id.to_string(), "delete"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        self.active_pipe_kbits.clear();
+
+        if let Some(token) = self.pf_token.take() {
+            let _ = Command::new("/sbin/pfctl")
+                .args(["-X", &token])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+}
+
+impl Drop for ShaperEngine {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+pub fn bps_to_kbit(bytes_per_sec: u64) -> u64 {
+    let kbit = (bytes_per_sec.saturating_mul(8)) / 1000;
+    kbit.max(8)
+}
+
+fn format_port_spec(ports: &BTreeSet<u16>) -> String {
+    if ports.len() == 1 {
+        let p = ports.iter().next().copied().unwrap_or(0);
+        format!("port {p}")
+    } else {
+        let joined: Vec<String> = ports.iter().map(|p| p.to_string()).collect();
+        format!("port {{ {} }}", joined.join(", "))
+    }
+}
+
+pub fn render_pf_ruleset(
+    ports_list: &[ResolvedAppPorts],
+    rules: &HashMap<String, AppRule>,
+    pipe_map: &HashMap<String, (Option<u32>, Option<u32>)>,
+) -> String {
+    let mut lines: Vec<String> = Vec::new();
+
+    for entry in ports_list {
+        let Some(rule) = rules.get(&entry.app_id) else {
+            continue;
+        };
+
+        if rule.blocked {
+            if !entry.tcp_ports.is_empty() {
+                let spec = format_port_spec(&entry.tcp_ports);
+                lines.push(format!("block drop quick proto tcp from any to any {spec}"));
+                lines.push(format!("block drop quick proto tcp from any {spec} to any"));
+            }
+            if !entry.udp_ports.is_empty() {
+                let spec = format_port_spec(&entry.udp_ports);
+                lines.push(format!("block drop quick proto udp from any to any {spec}"));
+                lines.push(format!("block drop quick proto udp from any {spec} to any"));
+            }
+            continue;
+        }
+
+        if let Some(&(dl_pipe, ul_pipe)) = pipe_map.get(&entry.app_id) {
+            if let Some(pipe_id) = dl_pipe {
+                if !entry.tcp_ports.is_empty() {
+                    let spec = format_port_spec(&entry.tcp_ports);
+                    lines.push(format!(
+                        "dummynet in quick proto tcp from any to any {spec} pipe {pipe_id}"
+                    ));
+                }
+                if !entry.udp_ports.is_empty() {
+                    let spec = format_port_spec(&entry.udp_ports);
+                    lines.push(format!(
+                        "dummynet in quick proto udp from any to any {spec} pipe {pipe_id}"
+                    ));
+                }
+            }
+            if let Some(pipe_id) = ul_pipe {
+                if !entry.tcp_ports.is_empty() {
+                    let spec = format_port_spec(&entry.tcp_ports);
+                    lines.push(format!(
+                        "dummynet out quick proto tcp from any {spec} to any pipe {pipe_id}"
+                    ));
+                }
+                if !entry.udp_ports.is_empty() {
+                    let spec = format_port_spec(&entry.udp_ports);
+                    lines.push(format!(
+                        "dummynet out quick proto udp from any {spec} to any pipe {pipe_id}"
+                    ));
+                }
+            }
+        }
+    }
+
+    if lines.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", lines.join("\n"))
+    }
+}
+
+fn configure_dnctl_pipe(pipe_id: u32, kbit: u64) -> bool {
+    Command::new("/usr/sbin/dnctl")
+        .args([
+            "pipe",
+            &pipe_id.to_string(),
+            "config",
+            "bw",
+            &format!("{kbit}Kbit/s"),
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn load_pf_anchor(ruleset: &str) -> bool {
+    let Ok(mut child) = Command::new("/sbin/pfctl")
+        .args(["-a", PF_ANCHOR, "-f", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(ruleset.as_bytes());
+    }
+    child.wait().map(|s| s.success()).unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renders_throttle_and_block_rules_cleanly() {
+        let mut tcp = BTreeSet::new();
+        tcp.insert(59281);
+        tcp.insert(59282);
+        let mut udp = BTreeSet::new();
+        udp.insert(5353);
+
+        let ports = vec![
+            ResolvedAppPorts {
+                app_id: "/Applications/Google Chrome.app".into(),
+                tcp_ports: tcp,
+                udp_ports: BTreeSet::new(),
+            },
+            ResolvedAppPorts {
+                app_id: "/Applications/Dropbox.app".into(),
+                tcp_ports: BTreeSet::new(),
+                udp_ports: udp,
+            },
+        ];
+
+        let mut rules = HashMap::new();
+        rules.insert(
+            "/Applications/Google Chrome.app".into(),
+            AppRule {
+                app_id: "/Applications/Google Chrome.app".into(),
+                download_limit_bps: Some(250_000),
+                upload_limit_bps: None,
+                blocked: false,
+            },
+        );
+        rules.insert(
+            "/Applications/Dropbox.app".into(),
+            AppRule {
+                app_id: "/Applications/Dropbox.app".into(),
+                download_limit_bps: None,
+                upload_limit_bps: None,
+                blocked: true,
+            },
+        );
+
+        let mut pipe_map = HashMap::new();
+        pipe_map.insert("/Applications/Google Chrome.app".into(), (Some(200), None));
+
+        let rendered = render_pf_ruleset(&ports, &rules, &pipe_map);
+        assert!(rendered.contains("dummynet in quick proto tcp from any to any port { 59281, 59282 } pipe 200"));
+        assert!(rendered.contains("block drop quick proto udp from any to any port 5353"));
+        assert!(rendered.contains("block drop quick proto udp from any port 5353 to any"));
+    }
+
+    #[test]
+    fn empty_ports_produces_empty_ruleset() {
+        let ports = vec![ResolvedAppPorts {
+            app_id: "bin:curl".into(),
+            tcp_ports: BTreeSet::new(),
+            udp_ports: BTreeSet::new(),
+        }];
+        let mut rules = HashMap::new();
+        rules.insert(
+            "bin:curl".into(),
+            AppRule {
+                app_id: "bin:curl".into(),
+                download_limit_bps: Some(1_000_000),
+                upload_limit_bps: None,
+                blocked: false,
+            },
+        );
+        let mut pipe_map = HashMap::new();
+        pipe_map.insert("bin:curl".into(), (Some(200), None));
+
+        assert_eq!(render_pf_ruleset(&ports, &rules, &pipe_map), "");
+    }
+}

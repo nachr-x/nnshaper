@@ -1,0 +1,747 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>nnShaper — Native Network Shaper</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'electric-blue': '#3B82F6',
+        'emerald-green': '#10B981',
+        'amber-throttle': '#F59E0B',
+        'coral-red': '#FB7185',
+        'light-primary': '#0058BE',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#2170E4',
+        'light-on-primary-container': '#FEFCFF',
+        'light-secondary': '#006C49',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#6CF8BB',
+        'light-on-secondary-container': '#00714D',
+        'light-tertiary': '#825100',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#A36700',
+        'light-on-tertiary-container': '#FFFBFF',
+        'light-error': '#A93349',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDADC',
+        'light-on-error-container': '#891933',
+        'light-background': '#FCF8FB',
+        'light-on-background': '#1B1B1D',
+        'light-surface': '#FCF8FB',
+        'light-surface-dim': '#DCD9DC',
+        'light-surface-bright': '#FCF8FB',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F6F3F5',
+        'light-surface-container': '#F0EDEF',
+        'light-surface-container-high': '#EAE7EA',
+        'light-surface-container-highest': '#E4E2E4',
+        'light-on-surface': '#1B1B1D',
+        'light-surface-variant': '#DEE2F2',
+        'light-on-surface-variant': '#424754',
+        'light-outline': '#727785',
+        'light-outline-variant': '#C2C6D6',
+        'light-inverse-surface': '#303032',
+        'light-inverse-on-surface': '#F3F0F2',
+        'light-inverse-primary': '#ADC6FF',
+        'light-download': '#005AC2',
+        'light-on-download': '#FFFFFF',
+        'light-download-container': '#D8E2FF',
+        'light-on-download-container': '#001A42',
+        'light-upload': '#006C49',
+        'light-on-upload': '#FFFFFF',
+        'light-upload-container': '#6FFBBE',
+        'light-on-upload-container': '#002113',
+        'light-throttled': '#855300',
+        'light-on-throttled': '#FFFFFF',
+        'light-throttled-container': '#FFDDB8',
+        'light-on-throttled-container': '#2A1700',
+        'light-blocked': '#A93349',
+        'light-on-blocked': '#FFFFFF',
+        'light-blocked-container': '#FFDADC',
+        'light-on-blocked-container': '#400010',
+        'dark-primary': '#ADC6FF',
+        'dark-on-primary': '#002E6A',
+        'dark-primary-container': '#4D8EFF',
+        'dark-on-primary-container': '#001C46',
+        'dark-secondary': '#4EDEA3',
+        'dark-on-secondary': '#003824',
+        'dark-secondary-container': '#00A572',
+        'dark-on-secondary-container': '#002114',
+        'dark-tertiary': '#FFB95F',
+        'dark-on-tertiary': '#472A00',
+        'dark-tertiary-container': '#CA8100',
+        'dark-on-tertiary-container': '#2D1900',
+        'dark-error': '#FFB2B9',
+        'dark-on-error': '#67001F',
+        'dark-error-container': '#891933',
+        'dark-on-error-container': '#FFDADC',
+        'dark-background': '#131315',
+        'dark-on-background': '#E4E2E4',
+        'dark-surface': '#131315',
+        'dark-surface-dim': '#131315',
+        'dark-surface-bright': '#39393B',
+        'dark-surface-container-lowest': '#0E0E10',
+        'dark-surface-container-low': '#1B1B1D',
+        'dark-surface-container': '#1F1F21',
+        'dark-surface-container-high': '#2A2A2C',
+        'dark-surface-container-highest': '#353437',
+        'dark-on-surface': '#E4E2E4',
+        'dark-surface-variant': '#424754',
+        'dark-on-surface-variant': '#C2C6D6',
+        'dark-outline': '#8C909F',
+        'dark-outline-variant': '#424754',
+        'dark-inverse-surface': '#E4E2E4',
+        'dark-inverse-on-surface': '#303032',
+        'dark-inverse-primary': '#005AC2',
+        'dark-download': '#ADC6FF',
+        'dark-on-download': '#002E6A',
+        'dark-download-container': '#004395',
+        'dark-on-download-container': '#D8E2FF',
+        'dark-upload': '#4EDEA3',
+        'dark-on-upload': '#003824',
+        'dark-upload-container': '#005236',
+        'dark-on-upload-container': '#6FFBBE',
+        'dark-throttled': '#FFB95F',
+        'dark-on-throttled': '#472A00',
+        'dark-throttled-container': '#653E00',
+        'dark-on-throttled-container': '#FFDDB8',
+        'dark-blocked': '#FFB2B9',
+        'dark-on-blocked': '#67001F',
+        'dark-blocked-container': '#891933',
+        'dark-on-blocked-container': '#FFDADC',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '14px',
+        'xl': '18px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'panel-width': '380px',
+      },
+      fontFamily: {
+        'headline': ['"SUSE"', 'sans-serif'],
+        'title': ['"Geist"', 'sans-serif'],
+        'body': ['"Geist"', 'sans-serif'],
+        'label': ['"Geist"', 'sans-serif'],
+        'mono': ['"Geist Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-sm': ['13px', { lineHeight: '18px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'body-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'mono-lg': ['20px', { lineHeight: '24px', letterSpacing: '-0.4px', fontWeight: '600' }],
+        'mono-md': ['12px', { lineHeight: '16px', letterSpacing: '-0.1px', fontWeight: '500' }],
+        'mono-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-xs': ['10px', { lineHeight: '11px', letterSpacing: '-0.1px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'drawer-expand': '180ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'drawer-expand': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'drawer-expand': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=SUSE:wght@500;600;700&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+
+    /* Subtle dark macOS desktop wallpaper atmosphere */
+    .macos-wallpaper {
+      background-color: #0E0E10;
+      background-image:
+        radial-gradient(ellipse 80% 60% at 20% 25%, rgba(0, 90, 194, 0.22) 0%, transparent 65%),
+        radial-gradient(ellipse 65% 55% at 78% 70%, rgba(0, 108, 73, 0.16) 0%, transparent 60%),
+        radial-gradient(ellipse 90% 70% at 55% 15%, rgba(27, 27, 29, 0.9) 0%, transparent 70%);
+    }
+
+    /* Custom macOS range slider styling */
+    input[type="range"].macos-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 4px;
+      border-radius: 9999px;
+      outline: none;
+    }
+    input[type="range"].macos-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 9999px;
+      background: #E4E2E4;
+      border: 1px solid rgba(0, 0, 0, 0.35);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+      cursor: pointer;
+    }
+    input[type="range"].macos-slider::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 9999px;
+      background: #E4E2E4;
+      border: 1px solid rgba(0, 0, 0, 0.35);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body class="bg-light-background dark:bg-dark-background text-light-on-surface dark:text-dark-on-surface font-body antialiased selection:bg-electric-blue/30">
+
+  <!-- Full Desktop Canvas Context -->
+  <div class="macos-wallpaper relative min-h-[1024px] w-full overflow-hidden flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Subtle blurred desktop depth layer -->
+    <div class="pointer-events-none absolute inset-0 backdrop-blur-3xl" aria-hidden="true"></div>
+
+    <!-- Realistic macOS Top Menu Bar -->
+    <header class="relative z-30 h-7 w-full bg-dark-surface-container-lowest/75 backdrop-blur-2xl border-b border-dark-outline-variant/40 px-gutter-md flex items-center justify-between select-none">
+      <!-- Left: Apple Menu & Active App Menus -->
+      <nav class="flex items-center gap-gutter-lg" aria-label="macOS Menu Bar">
+        <span class="inline-flex items-center text-dark-on-surface" aria-label="Apple Menu">
+          <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 170 170" aria-hidden="true">
+            <path d="M150.37 130.25c-2.45 5.66-5.35 10.87-8.71 15.66-4.58 6.53-8.33 11.05-11.22 13.56-4.48 4.12-9.28 6.23-14.42 6.35-3.69 0-8.14-1.05-13.32-3.18-5.19-2.12-9.97-3.17-14.34-3.17-4.58 0-9.49 1.05-14.75 3.17-5.26 2.13-9.5 3.24-12.74 3.35-4.35.13-9.13-1.9-14.34-6.08-3.69-3.03-7.61-7.82-11.77-14.37-5.05-7.85-9.21-16.92-12.48-27.21-3.27-10.29-4.91-19.99-4.91-29.11 0-10.74 2.74-19.92 8.21-27.54 5.47-7.62 12.37-11.55 20.69-11.78 4.24 0 9.15 1.32 14.75 3.96 5.6 2.64 9.21 3.99 10.85 4.05 1.34 0 5.36-1.56 12.06-4.69 6.7-3.13 12.34-4.47 16.92-4.02 12.51 1.01 21.92 5.95 28.23 14.82-11.17 6.78-16.65 16.29-16.43 28.53.22 9.51 3.69 17.42 10.4 23.73 6.71 6.31 14.49 9.75 23.34 10.31-.89 2.91-1.9 5.71-3.01 8.4zM119.22 31.01c0 7.45-2.72 14.41-8.15 20.88-6.56 7.66-14.51 12.08-23.16 11.38-.11-.89-.17-1.84-.17-2.85 0-7.15 3.11-14.8 9.33-21.6 3.04-3.42 6.89-6.26 11.55-8.52 4.66-2.26 9.07-3.5 13.23-3.73.11 1.56.17 3.04.17 4.44z"></path>
+          </svg>
+        </span>
+        <span class="font-title text-title-sm text-dark-on-surface" data-design-text-token="title-sm">Finder</span>
+        <span class="font-body text-label-md text-dark-on-surface/80" data-design-text-token="label-md">File</span>
+        <span class="font-body text-label-md text-dark-on-surface/80" data-design-text-token="label-md">Edit</span>
+        <span class="font-body text-label-md text-dark-on-surface/80" data-design-text-token="label-md">View</span>
+        <span class="font-body text-label-md text-dark-on-surface/80" data-design-text-token="label-md">Go</span>
+        <span class="font-body text-label-md text-dark-on-surface/80" data-design-text-token="label-md">Window</span>
+        <span class="font-body text-label-md text-dark-on-surface/80" data-design-text-token="label-md">Help</span>
+      </nav>
+
+      <!-- Right: System Status Items + nnShaper Live Status Item -->
+      <div class="flex items-center gap-gutter-md">
+        <!-- Wi-Fi & Battery icons -->
+        <span class="material-symbols-outlined text-[15px] text-dark-on-surface/85" aria-hidden="true">wifi</span>
+        <span class="material-symbols-outlined text-[15px] text-dark-on-surface/85" aria-hidden="true">battery_5_bar</span>
+
+        <!-- nnShaper Menu Bar Status Item (Active/Selected) -->
+        <button id="menubar-trigger" type="button" aria-expanded="true" aria-controls="nnshaper-popover" class="h-6 px-gutter-sm rounded-sm bg-dark-surface-container-high border border-dark-outline-variant/60 flex items-center gap-gutter-xs cursor-pointer transition-colors duration-state-change ease-state-change">
+          <svg class="w-3.5 h-3.5 text-dark-download shrink-0" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M5 2.5V11.5M5 2.5L2.75 4.75M5 2.5L7.25 4.75" stroke="#4EDEA3" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></path>
+            <path d="M11 13.5V4.5M11 13.5L8.75 11.25M11 13.5L13.25 11.25" stroke="#ADC6FF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></path>
+          </svg>
+          <div class="flex flex-col items-end justify-center leading-none">
+            <span id="menubar-up" class="font-mono text-mono-xs text-dark-upload tabular-nums leading-none" data-design-text-token="mono-xs">↑ 860 KB/s</span>
+            <span id="menubar-down" class="font-mono text-mono-xs text-dark-download tabular-nums leading-none" data-design-text-token="mono-xs">↓ 12.4 MB/s</span>
+          </div>
+        </button>
+
+        <!-- Spotlight & Control Center -->
+        <span class="material-symbols-outlined text-[14px] text-dark-on-surface/85" aria-hidden="true">search</span>
+        <span class="material-symbols-outlined text-[14px] text-dark-on-surface/85" aria-hidden="true">tune</span>
+        <span class="font-body text-label-sm text-dark-on-surface/90 tabular-nums" data-design-text-token="label-sm">Mon Dec 14  6:25 AM</span>
+      </div>
+    </header>
+
+    <!-- Desktop Workspace Area with Anchored Popover on Top-Right -->
+    <main class="relative z-20 flex-1 w-full flex justify-end items-start pr-gutter-xl pt-gutter-sm">
+
+      <!-- Floating Popover Container (380px wide, 14px rounded corners, dark frosted glassmorphism) -->
+      <div class="relative flex flex-col items-end">
+        <!-- Popover Caret Pointer -->
+        <div class="mr-24 w-3 h-3 rotate-45 bg-dark-surface-container-low/95 border-l border-t border-dark-outline-variant/60 -mb-1.5 z-10" aria-hidden="true"></div>
+
+        <section id="nnshaper-popover" aria-label="nnShaper Network Control Popover" class="w-panel-width rounded-lg bg-dark-surface-container-low/88 backdrop-blur-2xl border border-dark-outline-variant/70 ring-1 ring-inset ring-dark-on-surface/10 shadow-2xl overflow-hidden flex flex-col">
+
+          <!-- 1. Header Bar -->
+          <header class="px-gutter-lg pt-gutter-md pb-gutter-sm border-b border-dark-outline-variant/40 flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm min-w-0">
+              <!-- Minimal Dual-Arrow Valve Icon -->
+              <div class="w-7 h-7 rounded bg-dark-surface-container-high border border-dark-outline-variant/60 flex items-center justify-center shrink-0">
+                <svg class="w-4 h-4" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M6.5 3.5V14.5M6.5 3.5L4 6M6.5 3.5L9 6" stroke="#10B981" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path>
+                  <path d="M13.5 16.5V5.5M13.5 16.5L11 14M13.5 16.5L16 14" stroke="#3B82F6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path>
+                  <line x1="3" y1="10" x2="17" y2="10" stroke="#8C909F" stroke-width="1.2" stroke-dasharray="2 2"></line>
+                </svg>
+              </div>
+              <div class="flex flex-col min-w-0">
+                <div class="flex items-center gap-gutter-xs">
+                  <h1 class="font-headline text-title-md text-dark-on-surface leading-tight" data-design-text-token="title-md">nnShaper</h1>
+                  <span class="font-mono text-mono-xs px-1.5 py-0.5 rounded-sm bg-dark-surface-container-high text-dark-on-surface-variant border border-dark-outline-variant/50" data-design-text-token="mono-xs">en15</span>
+                </div>
+                <!-- Active Status Pill -->
+                <span id="shaper-status-pill" data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-1 mt-0.5">
+                  <span id="shaper-status-dot" class="w-1.5 h-1.5 rounded-full bg-emerald-green shrink-0" aria-hidden="true"></span>
+                  <span id="shaper-status-text" class="font-label text-label-sm text-emerald-green" data-design-text-token="label-sm">Kernel Shaper Active</span>
+                </span>
+              </div>
+            </div>
+
+            <!-- Right Controls: Master Power Toggle + Settings Gear -->
+            <div class="flex items-center gap-gutter-sm shrink-0">
+              <!-- COMPONENT: toggle-standard-on -->
+              <button id="master-power-toggle" data-component-id="toggle-standard-on" data-component-type="toggle" data-component-variant="standard" type="button" role="switch" aria-checked="true" aria-label="Toggle Kernel Shaper" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full bg-emerald-green transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-electric-blue">
+                <span id="master-power-thumb" class="inline-block h-3.5 w-3.5 translate-x-4 rounded-full bg-dark-on-surface shadow-sm transition-transform duration-state-change ease-state-change"></span>
+              </button>
+
+              <!-- COMPONENT: button-icon -->
+              <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Open Settings" title="Preferences" class="inline-flex items-center justify-center w-7 h-7 rounded bg-transparent text-dark-on-surface-variant transition-colors duration-state-change ease-state-change hover:bg-dark-surface-container-high hover:text-dark-on-surface">
+                <span class="material-symbols-outlined text-[16px]">settings</span>
+              </button>
+            </div>
+          </header>
+
+          <!-- 2. Global Speed Overview Card -->
+          <div class="px-gutter-md pt-gutter-md">
+            <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-md bg-dark-surface-container/90 border border-dark-outline-variant/60 p-gutter-md">
+              <div class="grid grid-cols-2 gap-gutter-md mb-gutter-sm">
+                <!-- Download Metric -->
+                <div class="flex flex-col">
+                  <div class="flex items-center gap-1">
+                    <span class="w-1.5 h-1.5 rounded-full bg-electric-blue" aria-hidden="true"></span>
+                    <span class="font-label text-label-sm text-dark-on-surface-variant" data-design-text-token="label-sm">Download</span>
+                  </div>
+                  <span id="global-download-speed" class="font-mono text-mono-lg text-electric-blue tabular-nums mt-0.5" data-design-text-token="mono-lg">↓ 12.4 MB/s</span>
+                </div>
+
+                <!-- Upload Metric -->
+                <div class="flex flex-col items-end">
+                  <div class="flex items-center gap-1">
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-green" aria-hidden="true"></span>
+                    <span class="font-label text-label-sm text-dark-on-surface-variant" data-design-text-token="label-sm">Upload</span>
+                  </div>
+                  <span id="global-upload-speed" class="font-mono text-mono-lg text-emerald-green tabular-nums mt-0.5" data-design-text-token="mono-lg">↑ 860 KB/s</span>
+                </div>
+              </div>
+
+              <!-- 60-Second Dual-Line Area Sparkline Chart -->
+              <div class="flex flex-col gap-1">
+                <div class="relative h-12 w-full rounded bg-dark-surface-container-lowest/70 border border-dark-outline-variant/40 overflow-hidden px-1 pt-1">
+                  <svg class="w-full h-full overflow-visible" viewBox="0 0 320 44" preserveAspectRatio="none" aria-label="60-second network throughput sparkline">
+                    <defs>
+                      <linearGradient id="dlAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.32"></stop>
+                        <stop offset="100%" stop-color="#3B82F6" stop-opacity="0.0"></stop>
+                      </linearGradient>
+                      <linearGradient id="ulAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="#10B981" stop-opacity="0.24"></stop>
+                        <stop offset="100%" stop-color="#10B981" stop-opacity="0.0"></stop>
+                      </linearGradient>
+                    </defs>
+                    <!-- Subtle horizontal reference grid -->
+                    <line x1="0" y1="14" x2="320" y2="14" stroke="#424754" stroke-opacity="0.35" stroke-width="0.75" stroke-dasharray="2 3"></line>
+                    <line x1="0" y1="28" x2="320" y2="28" stroke="#424754" stroke-opacity="0.35" stroke-width="0.75" stroke-dasharray="2 3"></line>
+
+                    <!-- Download Area & Line (Electric Blue) -->
+                    <path d="M0,30 C18,26 28,18 45,20 C62,22 74,10 92,12 C110,14 122,24 140,17 C158,10 172,5 190,9 C208,13 222,21 240,14 C258,7 274,11 292,7 C305,4 314,8 320,6 L320,44 L0,44 Z" fill="url(#dlAreaGrad)"></path>
+                    <path d="M0,30 C18,26 28,18 45,20 C62,22 74,10 92,12 C110,14 122,24 140,17 C158,10 172,5 190,9 C208,13 222,21 240,14 C258,7 274,11 292,7 C305,4 314,8 320,6" fill="none" stroke="#3B82F6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path>
+
+                    <!-- Upload Area & Line (Emerald Green) -->
+                    <path d="M0,38 C20,36 36,34 54,36 C72,38 88,32 106,33 C124,34 140,37 158,35 C176,33 194,31 212,34 C230,37 248,32 266,33 C284,34 302,31 320,32 L320,44 L0,44 Z" fill="url(#ulAreaGrad)"></path>
+                    <path d="M0,38 C20,36 36,34 54,36 C72,38 88,32 106,33 C124,34 140,37 158,35 C176,33 194,31 212,34 C230,37 248,32 266,33 C284,34 302,31 320,32" fill="none" stroke="#10B981" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></path>
+                  </svg>
+                </div>
+                <div class="flex items-center justify-between px-0.5">
+                  <span class="font-mono text-mono-xs text-dark-on-surface-variant" data-design-text-token="mono-xs">-60s</span>
+                  <span class="font-mono text-mono-xs text-dark-on-surface-variant" data-design-text-token="mono-xs">-30s</span>
+                  <span class="font-mono text-mono-xs text-dark-on-surface-variant" data-design-text-token="mono-xs">now</span>
+                </div>
+              </div>
+            </article>
+          </div>
+
+          <!-- 3. Filter Row -->
+          <div class="px-gutter-md pt-gutter-md pb-gutter-sm flex items-center gap-gutter-sm">
+            <!-- Compact Segmented Control -->
+            <div role="tablist" aria-label="Filter apps by status" class="inline-flex items-center p-0.5 rounded bg-dark-surface-container-lowest border border-dark-outline-variant/60 shrink-0">
+              <button type="button" role="tab" aria-selected="true" data-filter="all" class="filter-tab px-gutter-sm py-1 rounded-sm font-label text-label-sm bg-dark-surface-container-highest text-dark-on-surface transition-colors duration-state-change ease-state-change">
+                <span data-design-text-token="label-sm">Active</span>
+              </button>
+              <button type="button" role="tab" aria-selected="false" data-filter="limited" class="filter-tab px-gutter-sm py-1 rounded-sm font-label text-label-sm text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change ease-state-change">
+                <span data-design-text-token="label-sm">Limited</span>
+              </button>
+              <button type="button" role="tab" aria-selected="false" data-filter="blocked" class="filter-tab px-gutter-sm py-1 rounded-sm font-label text-label-sm text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change ease-state-change">
+                <span data-design-text-token="label-sm">Blocked</span>
+              </button>
+            </div>
+
+            <!-- Subtle Search Input -->
+            <div class="relative flex-1 min-w-0">
+              <span class="material-symbols-outlined text-[14px] text-dark-on-surface-variant absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+              <input id="app-search-input" type="text" placeholder="Filter apps..." aria-label="Filter apps" class="w-full h-7 pl-7 pr-2 rounded bg-dark-surface-container-lowest/80 border border-dark-outline-variant/60 text-body-sm text-dark-on-surface placeholder:text-dark-on-surface-variant/70 focus:outline-none focus:border-electric-blue focus:ring-0">
+            </div>
+          </div>
+
+          <!-- 4. Per-App Traffic & Control List (5 realistic macOS apps) -->
+          <div id="app-list" class="px-gutter-md pb-gutter-md flex flex-col gap-gutter-xs">
+
+            <!-- Row 1: Google Chrome (Expanded interactive state) -->
+            <div class="app-row rounded-md bg-dark-surface-container/95 border border-dark-outline-variant/70 overflow-hidden transition-colors duration-state-change ease-state-change" data-app-name="Google Chrome" data-app-status="limited">
+              <button type="button" class="app-row-header w-full px-gutter-sm py-gutter-sm flex items-center justify-between gap-gutter-sm text-left hover:bg-dark-surface-container-high/60 transition-colors duration-state-change ease-state-change" aria-expanded="true">
+                <div class="flex items-center gap-gutter-sm min-w-0">
+                  <!-- Chrome Vector Icon -->
+                  <div class="w-7 h-7 rounded bg-dark-surface-container-high border border-dark-outline-variant/50 flex items-center justify-center shrink-0">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9.5" fill="#1F1F21" stroke="#3B82F6" stroke-width="1.5"></circle>
+                      <path d="M12 7.5H20.2" stroke="#FB7185" stroke-width="2" stroke-linecap="round"></path>
+                      <path d="M8.1 14.25L4 7.1" stroke="#10B981" stroke-width="2" stroke-linecap="round"></path>
+                      <path d="M15.9 14.25L11.8 21.3" stroke="#F59E0B" stroke-width="2" stroke-linecap="round"></path>
+                      <circle cx="12" cy="12" r="3.5" fill="#3B82F6" stroke="#E4E2E4" stroke-width="1.2"></circle>
+                    </svg>
+                  </div>
+                  <div class="flex flex-col min-w-0">
+                    <div class="flex items-center gap-1.5">
+                      <span class="font-title text-title-sm text-dark-on-surface truncate" data-design-text-token="title-sm">Google Chrome</span>
+                      <!-- Amber Cap Badge -->
+                      <span id="chrome-cap-badge" data-component-id="badge-warning" data-component-type="badge" data-component-variant="warning" role="status" class="inline-flex items-center px-1.5 py-0.5 rounded-full bg-dark-throttled-container text-dark-on-throttled-container shrink-0">
+                        <span id="chrome-cap-badge-text" class="font-mono text-mono-xs tabular-nums" data-design-text-token="mono-xs">250 KB/s Cap</span>
+                      </span>
+                    </div>
+                    <span class="font-mono text-mono-sm text-dark-on-surface-variant tabular-nums" data-design-text-token="mono-sm">↓ 242 KB/s · ↑ 18 KB/s</span>
+                  </div>
+                </div>
+                <span class="material-symbols-outlined text-[16px] text-dark-on-surface-variant shrink-0 transition-transform duration-drawer-expand ease-drawer-expand rotate-180" aria-hidden="true">expand_more</span>
+              </button>
+
+              <!-- Expanded Inline Control Drawer -->
+              <div class="app-drawer px-gutter-md pb-gutter-md pt-gutter-sm border-t border-dark-outline-variant/40 bg-dark-surface-container-lowest/50 flex flex-col gap-gutter-md">
+                <!-- Download Limit Slider + Quick Preset Chips -->
+                <div class="flex flex-col gap-gutter-xs">
+                  <div class="flex items-center justify-between">
+                    <span class="font-label text-label-sm text-dark-on-surface-variant" data-design-text-token="label-sm">Download Limit</span>
+                    <span id="chrome-dl-readout" class="font-mono text-mono-sm text-amber-throttle tabular-nums" data-design-text-token="mono-sm">250 KB/s</span>
+                  </div>
+                  <input id="chrome-dl-slider" type="range" min="0" max="3" step="1" value="0" aria-label="Google Chrome Download Limit" class="macos-slider w-full bg-dark-surface-container-highest accent-amber-throttle">
+                  <!-- Quick Preset Chips -->
+                  <div class="grid grid-cols-4 gap-1.5 pt-1">
+                    <button type="button" data-preset-val="0" data-preset-label="250 KB/s" class="chrome-preset-btn px-1.5 py-1 rounded-sm bg-dark-throttled-container text-dark-on-throttled-container border border-amber-throttle/40 font-mono text-mono-xs tabular-nums transition-colors duration-state-change ease-state-change">
+                      <span data-design-text-token="mono-xs">250 KB/s</span>
+                    </button>
+                    <button type="button" data-preset-val="1" data-preset-label="1 MB/s" class="chrome-preset-btn px-1.5 py-1 rounded-sm bg-dark-surface-container-high text-dark-on-surface-variant border border-dark-outline-variant/50 hover:text-dark-on-surface font-mono text-mono-xs tabular-nums transition-colors duration-state-change ease-state-change">
+                      <span data-design-text-token="mono-xs">1 MB/s</span>
+                    </button>
+                    <button type="button" data-preset-val="2" data-preset-label="5 MB/s" class="chrome-preset-btn px-1.5 py-1 rounded-sm bg-dark-surface-container-high text-dark-on-surface-variant border border-dark-outline-variant/50 hover:text-dark-on-surface font-mono text-mono-xs tabular-nums transition-colors duration-state-change ease-state-change">
+                      <span data-design-text-token="mono-xs">5 MB/s</span>
+                    </button>
+                    <button type="button" data-preset-val="3" data-preset-label="∞" class="chrome-preset-btn px-1.5 py-1 rounded-sm bg-dark-surface-container-high text-dark-on-surface-variant border border-dark-outline-variant/50 hover:text-dark-on-surface font-mono text-mono-xs tabular-nums transition-colors duration-state-change ease-state-change">
+                      <span data-design-text-token="mono-xs">∞</span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Upload Limit Slider -->
+                <div class="flex flex-col gap-gutter-xs">
+                  <div class="flex items-center justify-between">
+                    <span class="font-label text-label-sm text-dark-on-surface-variant" data-design-text-token="label-sm">Upload Limit</span>
+                    <span id="chrome-ul-readout" class="font-mono text-mono-sm text-emerald-green tabular-nums" data-design-text-token="mono-sm">Unlimited (∞)</span>
+                  </div>
+                  <input id="chrome-ul-slider" type="range" min="0" max="3" step="1" value="3" aria-label="Google Chrome Upload Limit" class="macos-slider w-full bg-dark-surface-container-highest accent-emerald-green">
+                </div>
+
+                <!-- Block Network Toggle Button -->
+                <div class="flex items-center justify-between pt-0.5">
+                  <span class="font-body text-body-sm text-dark-on-surface-variant" data-design-text-token="body-sm">Drop all packets for Chrome</span>
+                  <button id="chrome-block-btn" data-component-id="button-destructive" data-component-type="button" data-component-variant="destructive" type="button" class="inline-flex items-center gap-1 px-gutter-sm py-1 rounded bg-dark-blocked-container/80 text-dark-on-blocked-container border border-coral-red/30 hover:bg-dark-blocked-container transition-colors duration-state-change ease-state-change">
+                    <span class="material-symbols-outlined text-[14px]" aria-hidden="true">block</span>
+                    <span class="font-label text-label-sm" data-design-text-token="label-sm">Block Network</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Row 2: Docker Desktop (Hover reveals quick throttle & block icon buttons) -->
+            <div class="app-row group rounded-md bg-dark-surface-container/60 hover:bg-dark-surface-container border border-transparent hover:border-dark-outline-variant/60 px-gutter-sm py-gutter-sm flex items-center justify-between gap-gutter-sm transition-colors duration-state-change ease-state-change" data-app-name="Docker Desktop" data-app-status="active">
+              <div class="flex items-center gap-gutter-sm min-w-0">
+                <!-- Docker Vector Icon -->
+                <div class="w-7 h-7 rounded bg-dark-surface-container-high border border-dark-outline-variant/50 flex items-center justify-center shrink-0">
+                  <svg class="w-4 h-4 text-electric-blue" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M13 7h2v2h-2V7zm-3 0h2v2h-2V7zm-3 0h2v2H7V7zm6 3h2v2h-2v-2zm-3 0h2v2h-2v-2zm-3 0h2v2H7v-2zm-3 0h2v2H4v-2zm14.8 1.2c-.5-.3-1.6-.4-2.1-.2-.2-1-.9-1.8-1.5-2.2l-.3-.2-.2.3c-.4.7-.5 1.7-.2 2.4.2.4.5.8.9 1-.6.2-1.4.3-2.1.3H2.8l-.1.4c-.2 1.8.2 3.6 1.1 5 1 1.5 2.6 2.4 4.8 2.4 4.1 0 7.4-1.9 9.1-5.4.7 0 2.2.1 3-.9.1-.1.4-.5.6-1l.1-.3-.3-.2c-.6-.3-1.4-.4-2.3-.4z"></path>
+                  </svg>
+                </div>
+                <div class="flex flex-col min-w-0">
+                  <span class="font-title text-title-sm text-dark-on-surface truncate" data-design-text-token="title-sm">Docker Desktop</span>
+                  <span class="font-mono text-mono-sm text-dark-on-surface-variant tabular-nums" data-design-text-token="mono-sm">↓ 9.8 MB/s · ↑ 120 KB/s</span>
+                </div>
+              </div>
+              <!-- Quick Throttle & Block Icon Buttons on Hover -->
+              <div class="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-state-change ease-state-change shrink-0">
+                <button type="button" aria-label="Quick throttle Docker Desktop" title="Throttle" class="w-6 h-6 rounded flex items-center justify-center text-dark-on-surface-variant hover:text-amber-throttle hover:bg-dark-surface-container-highest transition-colors duration-state-change ease-state-change">
+                  <span class="material-symbols-outlined text-[15px]">speed</span>
+                </button>
+                <button type="button" aria-label="Block Docker Desktop" title="Block Network" class="w-6 h-6 rounded flex items-center justify-center text-dark-on-surface-variant hover:text-coral-red hover:bg-dark-surface-container-highest transition-colors duration-state-change ease-state-change">
+                  <span class="material-symbols-outlined text-[15px]">block</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Row 3: Steam -->
+            <div class="app-row group rounded-md bg-dark-surface-container/60 hover:bg-dark-surface-container border border-transparent hover:border-dark-outline-variant/60 px-gutter-sm py-gutter-sm flex items-center justify-between gap-gutter-sm transition-colors duration-state-change ease-state-change" data-app-name="Steam" data-app-status="limited">
+              <div class="flex items-center gap-gutter-sm min-w-0">
+                <!-- Steam Vector Icon -->
+                <div class="w-7 h-7 rounded bg-dark-surface-container-high border border-dark-outline-variant/50 flex items-center justify-center shrink-0">
+                  <svg class="w-4 h-4 text-dark-on-surface" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                    <circle cx="15" cy="9" r="3.5"></circle>
+                    <circle cx="8.5" cy="15.5" r="2.5"></circle>
+                    <line x1="12.5" y1="11.5" x2="10.2" y2="13.8" stroke-linecap="round"></line>
+                  </svg>
+                </div>
+                <div class="flex flex-col min-w-0">
+                  <div class="flex items-center gap-1.5">
+                    <span class="font-title text-title-sm text-dark-on-surface truncate" data-design-text-token="title-sm">Steam</span>
+                    <span data-component-id="badge-warning" data-component-type="badge" data-component-variant="warning" role="status" class="inline-flex items-center px-1.5 py-0.5 rounded-full bg-dark-throttled-container text-dark-on-throttled-container shrink-0">
+                      <span class="font-mono text-mono-xs tabular-nums" data-design-text-token="mono-xs">2 MB/s Cap</span>
+                    </span>
+                  </div>
+                  <span class="font-mono text-mono-sm text-dark-on-surface-variant tabular-nums" data-design-text-token="mono-sm">↓ 2.1 MB/s · ↑ 64 KB/s</span>
+                </div>
+              </div>
+              <div class="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-state-change ease-state-change shrink-0">
+                <button type="button" aria-label="Quick throttle Steam" title="Throttle" class="w-6 h-6 rounded flex items-center justify-center text-amber-throttle hover:bg-dark-surface-container-highest transition-colors duration-state-change ease-state-change">
+                  <span class="material-symbols-outlined text-[15px]">speed</span>
+                </button>
+                <button type="button" aria-label="Block Steam" title="Block Network" class="w-6 h-6 rounded flex items-center justify-center text-dark-on-surface-variant hover:text-coral-red hover:bg-dark-surface-container-highest transition-colors duration-state-change ease-state-change">
+                  <span class="material-symbols-outlined text-[15px]">block</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Row 4: Terminal (curl) -->
+            <div class="app-row group rounded-md bg-dark-surface-container/60 hover:bg-dark-surface-container border border-transparent hover:border-dark-outline-variant/60 px-gutter-sm py-gutter-sm flex items-center justify-between gap-gutter-sm transition-colors duration-state-change ease-state-change" data-app-name="Terminal (curl)" data-app-status="active">
+              <div class="flex items-center gap-gutter-sm min-w-0">
+                <!-- Terminal Vector Icon -->
+                <div class="w-7 h-7 rounded bg-dark-surface-container-lowest border border-dark-outline-variant/60 flex items-center justify-center shrink-0">
+                  <span class="font-mono text-mono-xs text-emerald-green" data-design-text-token="mono-xs">&gt;_</span>
+                </div>
+                <div class="flex flex-col min-w-0">
+                  <span class="font-title text-title-sm text-dark-on-surface truncate" data-design-text-token="title-sm">Terminal (curl)</span>
+                  <span class="font-mono text-mono-sm text-dark-on-surface-variant tabular-nums" data-design-text-token="mono-sm">↓ 180 KB/s · ↑ 4 KB/s</span>
+                </div>
+              </div>
+              <div class="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-state-change ease-state-change shrink-0">
+                <button type="button" aria-label="Quick throttle Terminal" title="Throttle" class="w-6 h-6 rounded flex items-center justify-center text-dark-on-surface-variant hover:text-amber-throttle hover:bg-dark-surface-container-highest transition-colors duration-state-change ease-state-change">
+                  <span class="material-symbols-outlined text-[15px]">speed</span>
+                </button>
+                <button type="button" aria-label="Block Terminal" title="Block Network" class="w-6 h-6 rounded flex items-center justify-center text-dark-on-surface-variant hover:text-coral-red hover:bg-dark-surface-container-highest transition-colors duration-state-change ease-state-change">
+                  <span class="material-symbols-outlined text-[15px]">block</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Row 5: Dropbox (Blocked, dimmed row styling, red slash icon) -->
+            <div class="app-row group rounded-md bg-dark-surface-container/40 border border-dark-outline-variant/30 px-gutter-sm py-gutter-sm flex items-center justify-between gap-gutter-sm opacity-65 hover:opacity-90 transition-opacity duration-state-change ease-state-change" data-app-name="Dropbox" data-app-status="blocked">
+              <div class="flex items-center gap-gutter-sm min-w-0">
+                <!-- Dropbox Vector Icon -->
+                <div class="w-7 h-7 rounded bg-dark-surface-container-high border border-dark-outline-variant/50 flex items-center justify-center shrink-0">
+                  <svg class="w-4 h-4 text-dark-on-surface-variant" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M7.5 4L3 6.9l4.5 2.9L12 6.9 7.5 4zm9 0L12 6.9l4.5 2.9L21 6.9 16.5 4zM3 12.7l4.5 2.9L12 12.7 7.5 9.8 3 12.7zm13.5-2.9L12 12.7l4.5 2.9 4.5-2.9-4.5-2.9zM12 14.3l-4.5 2.9L6 16.2v1.6L12 21l6-3.2v-1.6l-1.5 1-4.5-2.9z"></path>
+                  </svg>
+                </div>
+                <div class="flex flex-col min-w-0">
+                  <div class="flex items-center gap-1.5">
+                    <span class="font-title text-title-sm text-dark-on-surface truncate" data-design-text-token="title-sm">Dropbox</span>
+                    <span data-component-id="badge-error" data-component-type="badge" data-component-variant="error" role="status" class="inline-flex items-center px-1.5 py-0.5 rounded-full bg-dark-blocked-container text-dark-on-blocked-container shrink-0">
+                      <span class="font-label text-label-sm" data-design-text-token="label-sm">Blocked</span>
+                    </span>
+                  </div>
+                  <span class="font-mono text-mono-sm text-dark-on-surface-variant tabular-nums" data-design-text-token="mono-sm">0 B/s</span>
+                </div>
+              </div>
+              <span class="material-symbols-outlined text-[16px] text-coral-red shrink-0" title="Network Blocked" aria-label="Network Blocked">block</span>
+            </div>
+
+          </div>
+
+          <!-- 5. Compact Footer -->
+          <footer class="px-gutter-lg py-gutter-sm bg-dark-surface-container-lowest/75 border-t border-dark-outline-variant/40 flex items-center justify-between gap-gutter-sm">
+            <span class="font-mono text-mono-sm text-dark-on-surface-variant tabular-nums" data-design-text-token="mono-sm">Session: ↓ 4.2 GB  ↑ 680 MB</span>
+            <div class="flex items-center gap-gutter-sm shrink-0">
+              <button id="reset-limits-btn" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="px-gutter-xs py-0.5 rounded font-label text-label-sm text-dark-on-surface-variant hover:text-dark-on-surface hover:bg-dark-surface-container-high transition-colors duration-state-change ease-state-change">
+                <span data-design-text-token="label-sm">Reset All Limits</span>
+              </button>
+              <button type="button" aria-label="Quit nnShaper" title="Quit nnShaper" class="inline-flex items-center justify-center w-6 h-6 rounded text-dark-on-surface-variant hover:text-coral-red hover:bg-dark-surface-container-high transition-colors duration-state-change ease-state-change">
+                <span class="material-symbols-outlined text-[15px]">power_settings_new</span>
+              </button>
+            </div>
+          </footer>
+
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var presets = ['250 KB/s', '1 MB/s', '5 MB/s', '∞'];
+      var dlSlider = document.getElementById('chrome-dl-slider');
+      var dlReadout = document.getElementById('chrome-dl-readout');
+      var ulSlider = document.getElementById('chrome-ul-slider');
+      var ulReadout = document.getElementById('chrome-ul-readout');
+      var capBadge = document.getElementById('chrome-cap-badge');
+      var capBadgeText = document.getElementById('chrome-cap-badge-text');
+      var presetBtns = document.querySelectorAll('.chrome-preset-btn');
+      var masterToggle = document.getElementById('master-power-toggle');
+      var masterThumb = document.getElementById('master-power-thumb');
+      var statusDot = document.getElementById('shaper-status-dot');
+      var statusText = document.getElementById('shaper-status-text');
+      var filterTabs = document.querySelectorAll('.filter-tab');
+      var searchInput = document.getElementById('app-search-input');
+      var appRows = document.querySelectorAll('.app-row');
+      var resetBtn = document.getElementById('reset-limits-btn');
+
+      var currentFilter = 'all';
+
+      function updateChromeDownload(idx) {
+        var label = presets[idx] || '∞';
+        dlReadout.textContent = label === '∞' ? 'Unlimited (∞)' : label;
+        if (label === '∞') {
+          capBadge.setAttribute('hidden', '');
+          dlReadout.className = 'font-mono text-mono-sm text-electric-blue tabular-nums';
+        } else {
+          capBadge.removeAttribute('hidden');
+          capBadgeText.textContent = label + ' Cap';
+          dlReadout.className = 'font-mono text-mono-sm text-amber-throttle tabular-nums';
+        }
+        presetBtns.forEach(function (btn) {
+          var isMatch = Number(btn.getAttribute('data-preset-val')) === Number(idx);
+          if (isMatch) {
+            btn.className = 'chrome-preset-btn px-1.5 py-1 rounded-sm bg-dark-throttled-container text-dark-on-throttled-container border border-amber-throttle/40 font-mono text-mono-xs tabular-nums transition-colors duration-state-change ease-state-change';
+          } else {
+            btn.className = 'chrome-preset-btn px-1.5 py-1 rounded-sm bg-dark-surface-container-high text-dark-on-surface-variant border border-dark-outline-variant/50 hover:text-dark-on-surface font-mono text-mono-xs tabular-nums transition-colors duration-state-change ease-state-change';
+          }
+        });
+      }
+
+      if (dlSlider) {
+        dlSlider.addEventListener('input', function () {
+          updateChromeDownload(dlSlider.value);
+        });
+      }
+
+      presetBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var val = btn.getAttribute('data-preset-val');
+          dlSlider.value = val;
+          updateChromeDownload(val);
+        });
+      });
+
+      if (ulSlider) {
+        ulSlider.addEventListener('input', function () {
+          var label = presets[ulSlider.value] || '∞';
+          ulReadout.textContent = label === '∞' ? 'Unlimited (∞)' : label;
+        });
+      }
+
+      if (masterToggle) {
+        masterToggle.addEventListener('click', function () {
+          var isOn = masterToggle.getAttribute('aria-checked') === 'true';
+          var next = !isOn;
+          masterToggle.setAttribute('aria-checked', String(next));
+          if (next) {
+            masterToggle.classList.remove('bg-dark-surface-container-highest');
+            masterToggle.classList.add('bg-emerald-green');
+            masterThumb.classList.remove('translate-x-0.5');
+            masterThumb.classList.add('translate-x-4');
+            statusDot.classList.remove('bg-dark-outline');
+            statusDot.classList.add('bg-emerald-green');
+            statusText.textContent = 'Kernel Shaper Active';
+            statusText.classList.remove('text-dark-on-surface-variant');
+            statusText.classList.add('text-emerald-green');
+          } else {
+            masterToggle.classList.remove('bg-emerald-green');
+            masterToggle.classList.add('bg-dark-surface-container-highest');
+            masterThumb.classList.remove('translate-x-4');
+            masterThumb.classList.add('translate-x-0.5');
+            statusDot.classList.remove('bg-emerald-green');
+            statusDot.classList.add('bg-dark-outline');
+            statusText.textContent = 'Shaper Paused';
+            statusText.classList.remove('text-emerald-green');
+            statusText.classList.add('text-dark-on-surface-variant');
+          }
+        });
+      }
+
+      function applyFilters() {
+        var query = (searchInput && searchInput.value ? searchInput.value : '').trim().toLowerCase();
+        appRows.forEach(function (row) {
+          var name = (row.getAttribute('data-app-name') || '').toLowerCase();
+          var status = row.getAttribute('data-app-status') || 'active';
+          var matchesTab = currentFilter === 'all' || status === currentFilter;
+          var matchesSearch = !query || name.indexOf(query) !== -1;
+          if (matchesTab && matchesSearch) {
+            row.removeAttribute('hidden');
+          } else {
+            row.setAttribute('hidden', '');
+          }
+        });
+      }
+
+      filterTabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          currentFilter = tab.getAttribute('data-filter') || 'all';
+          filterTabs.forEach(function (t) {
+            var active = t === tab;
+            t.setAttribute('aria-selected', String(active));
+            if (active) {
+              t.className = 'filter-tab px-gutter-sm py-1 rounded-sm font-label text-label-sm bg-dark-surface-container-highest text-dark-on-surface transition-colors duration-state-change ease-state-change';
+            } else {
+              t.className = 'filter-tab px-gutter-sm py-1 rounded-sm font-label text-label-sm text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change ease-state-change';
+            }
+          });
+          applyFilters();
+        });
+      });
+
+      if (searchInput) {
+        searchInput.addEventListener('input', applyFilters);
+      }
+
+      if (resetBtn) {
+        resetBtn.addEventListener('click', function () {
+          if (dlSlider) {
+            dlSlider.value = '3';
+            updateChromeDownload(3);
+          }
+          if (ulSlider) {
+            ulSlider.value = '3';
+            ulReadout.textContent = 'Unlimited (∞)';
+          }
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

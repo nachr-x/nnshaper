@@ -1,0 +1,326 @@
+import AppKit
+import SwiftUI
+
+struct PopoverView: View {
+    @ObservedObject var store: AppStore
+    var onOpenSettings: () -> Void
+    var onQuit: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // 1. Header Bar
+            headerBar
+
+            Divider().background(Theme.outlineVariant.opacity(0.4))
+
+            // 2. Global Speed Overview Card
+            globalSpeedCard
+                .padding(.horizontal, 12)
+                .padding(.top, 12)
+
+            // 3. Filter Row
+            filterRow
+                .padding(.horizontal, 12)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
+
+            // 4. Per-App Traffic & Control List
+            appListSection
+
+            Divider().background(Theme.outlineVariant.opacity(0.4))
+
+            // 5. Compact Footer
+            footerBar
+        }
+        .frame(width: Theme.panelWidth)
+        .background(VisualEffectBackground(material: .popover, blendingMode: .behindWindow))
+    }
+
+    private var headerBar: some View {
+        HStack(spacing: 10) {
+            // Dual-arrow valve icon
+            ZStack {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Theme.surfaceContainerHigh)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .stroke(Theme.outlineVariant.opacity(0.6), lineWidth: 1)
+                    )
+                DualArrowMark(upColor: Theme.emeraldGreen, downColor: Theme.electricBlue, showDivider: true)
+                    .frame(width: 16, height: 16)
+            }
+            .frame(width: 28, height: 28)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text("nnShaper")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Theme.onSurface)
+
+                    Text(store.snapshot.primaryInterface)
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Theme.surfaceContainerHigh)
+                        .foregroundColor(Theme.onSurfaceVariant)
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .stroke(Theme.outlineVariant.opacity(0.5), lineWidth: 1)
+                        )
+                }
+
+                statusPill
+            }
+
+            Spacer()
+
+            // Master Power Toggle
+            Toggle(
+                "",
+                isOn: Binding(
+                    get: { store.isDaemonConnected && store.snapshot.shaperEnabled },
+                    set: { _ in store.toggleMasterShaper() }
+                )
+            )
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .labelsHidden()
+            .tint(Theme.emeraldGreen)
+            .help(store.isDaemonConnected ? "Enable / Pause Kernel Shaper" : "Install nnshaperd to enable shaping")
+
+            // Settings Gear
+            Button(action: onOpenSettings) {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(Theme.onSurfaceVariant)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Preferences & Daemon Setup")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
+    }
+
+    @ViewBuilder
+    private var statusPill: some View {
+        if store.isDaemonConnected && store.snapshot.shaperAvailable {
+            let active = store.snapshot.shaperEnabled
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(active ? Theme.emeraldGreen : Theme.outline)
+                    .frame(width: 6, height: 6)
+                Text(active ? "Kernel Shaper Active" : "Shaper Paused")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(active ? Theme.emeraldGreen : Theme.onSurfaceVariant)
+            }
+        } else {
+            Button(action: onOpenSettings) {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(Theme.amberThrottle)
+                        .frame(width: 6, height: 6)
+                    Text("Monitor Only · Enable Shaper")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(Theme.amberThrottle)
+                }
+            }
+            .buttonStyle(.plain)
+            .help("Click to install nnshaperd for per-app throttling & blocking")
+        }
+    }
+
+    private var globalSpeedCard: some View {
+        VStack(spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Circle().fill(Theme.electricBlue).frame(width: 6, height: 6)
+                        Text("Download")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(Theme.onSurfaceVariant)
+                    }
+                    Text("↓ \(SpeedFormatter.formatRate(store.snapshot.globalRxBps, unit: store.speedUnit))")
+                        .font(.system(size: 19, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundColor(Theme.electricBlue)
+                }
+
+                Spacer()
+
+                VStack(alignment: .trailing, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Circle().fill(Theme.emeraldGreen).frame(width: 6, height: 6)
+                        Text("Upload")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(Theme.onSurfaceVariant)
+                    }
+                    Text("↑ \(SpeedFormatter.formatRate(store.snapshot.globalTxBps, unit: store.speedUnit))")
+                        .font(.system(size: 19, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundColor(Theme.emeraldGreen)
+                }
+            }
+
+            SparklineView(history: store.snapshot.history)
+        }
+        .padding(12)
+        .background(Theme.surfaceContainer)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
+                .stroke(Theme.outlineVariant.opacity(0.55), lineWidth: 1)
+        )
+    }
+
+    private var filterRow: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 2) {
+                ForEach(AppFilterTab.allCases) { tab in
+                    let isSelected = store.selectedFilter == tab
+                    Button {
+                        store.selectedFilter = tab
+                    } label: {
+                        Text(tab.rawValue)
+                            .font(.system(size: 11, weight: .medium))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(isSelected ? Theme.surfaceContainerHighest : Color.clear)
+                            .foregroundColor(isSelected ? Theme.onSurface : Theme.onSurfaceVariant)
+                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2)
+            .background(Theme.surfaceLowest)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(Theme.outlineVariant.opacity(0.55), lineWidth: 1)
+            )
+
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.onSurfaceVariant)
+                TextField("Filter apps...", text: $store.searchText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .foregroundColor(Theme.onSurface)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+            .background(Theme.surfaceLowest)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(Theme.outlineVariant.opacity(0.55), lineWidth: 1)
+            )
+        }
+    }
+
+    private var appListSection: some View {
+        let items = store.filteredApps
+        return Group {
+            if items.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "waveform.path.ecg")
+                        .font(.system(size: 20))
+                        .foregroundColor(Theme.onSurfaceVariant.opacity(0.6))
+                    Text(emptyMessage)
+                        .font(.system(size: 12))
+                        .foregroundColor(Theme.onSurfaceVariant)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 140)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        ForEach(items) { app in
+                            AppRowView(
+                                store: store,
+                                app: app,
+                                speedUnit: store.speedUnit,
+                                isExpanded: store.expandedAppId == app.appId,
+                                shaperAvailable: store.isDaemonConnected && store.snapshot.shaperAvailable,
+                                onToggleExpand: {
+                                    withAnimation(.easeOut(duration: 0.18)) {
+                                        if store.expandedAppId == app.appId {
+                                            store.expandedAppId = nil
+                                        } else {
+                                            store.expandedAppId = app.appId
+                                        }
+                                    }
+                                },
+                                onApplyRule: { dl, ul, blocked in
+                                    store.setRule(
+                                        appId: app.appId,
+                                        downloadLimitBps: dl,
+                                        uploadLimitBps: ul,
+                                        blocked: blocked
+                                    )
+                                }
+                            )
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                }
+                .frame(maxHeight: 330)
+            }
+        }
+    }
+
+    private var emptyMessage: String {
+        if !store.searchText.isEmpty {
+            return "No apps matching \"\(store.searchText)\""
+        }
+        switch store.selectedFilter {
+        case .active:
+            return "Waiting for active network traffic..."
+        case .limited:
+            return "No throttled apps"
+        case .blocked:
+            return "No blocked apps"
+        }
+    }
+
+    private var footerBar: some View {
+        HStack {
+            Text("Session: ↓ \(SpeedFormatter.formatBytes(store.snapshot.sessionRxBytes))  ↑ \(SpeedFormatter.formatBytes(store.snapshot.sessionTxBytes))")
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .monospacedDigit()
+                .foregroundColor(Theme.onSurfaceVariant)
+
+            Spacer()
+
+            Button {
+                store.resetAllLimits()
+            } label: {
+                Text("Reset All Limits")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(Theme.onSurfaceVariant)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+            }
+            .buttonStyle(.plain)
+            .disabled(!store.isDaemonConnected)
+
+            Button(action: onQuit) {
+                Image(systemName: "power")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Theme.onSurfaceVariant)
+                    .frame(width: 24, height: 24)
+            }
+            .buttonStyle(.plain)
+            .help("Quit nnShaper")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(Theme.surfaceLowest.opacity(0.8))
+    }
+}

@@ -1,0 +1,186 @@
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crate::ffi;
+use crate::monitor::MonitorState;
+use crate::protocol::{AppRule, Request, Response};
+use crate::shaper::ShaperEngine;
+
+pub fn run_unix_server(
+    socket_path: &str,
+    monitor: Arc<Mutex<MonitorState>>,
+    shaper: Arc<Mutex<ShaperEngine>>,
+    running: Arc<AtomicBool>,
+) -> std::io::Result<()> {
+    let path = Path::new(socket_path);
+    if path.exists() {
+        let _ = fs::remove_file(path);
+    }
+
+    let listener = UnixListener::bind(path)?;
+    listener.set_nonblocking(true)?;
+
+    if ffi::is_root() {
+        let _ = ffi::chown_staff(socket_path);
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o660));
+    } else {
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o666));
+    }
+
+    while running.load(Ordering::Relaxed) {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let _ = stream.set_nonblocking(false);
+                let mon = Arc::clone(&monitor);
+                let shp = Arc::clone(&shaper);
+                std::thread::spawn(move || {
+                    handle_client(stream, mon, shp);
+                });
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            Err(_) => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+
+    let _ = fs::remove_file(path);
+    Ok(())
+}
+
+fn handle_client(
+    stream: UnixStream,
+    monitor: Arc<Mutex<MonitorState>>,
+    shaper: Arc<Mutex<ShaperEngine>>,
+) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let Ok(writer_stream) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::new(stream);
+    let mut writer = writer_stream;
+    let mut line = String::new();
+
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let resp = match serde_json::from_str::<Request>(trimmed) {
+                    Ok(req) => dispatch_request(req, &monitor, &shaper),
+                    Err(e) => Response::err(format!("invalid json: {e}")),
+                };
+                if let Ok(json) = serde_json::to_string(&resp) {
+                    if writer.write_all(json.as_bytes()).is_err()
+                        || writer.write_all(b"\n").is_err()
+                        || writer.flush().is_err()
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn dispatch_request(
+    req: Request,
+    monitor: &Arc<Mutex<MonitorState>>,
+    shaper: &Arc<Mutex<ShaperEngine>>,
+) -> Response {
+    match req {
+        Request::Ping => {
+            let (available, enabled) = shaper
+                .lock()
+                .map(|s| (s.available, s.enabled))
+                .unwrap_or((false, false));
+            Response {
+                ok: true,
+                error: None,
+                version: Some(env!("CARGO_PKG_VERSION")),
+                shaper_available: Some(available),
+                enabled: Some(enabled),
+                snapshot: None,
+            }
+        }
+        Request::GetSnapshot => {
+            let Ok(mon) = monitor.lock() else {
+                return Response::err("monitor lock poisoned");
+            };
+            let Ok(shp) = shaper.lock() else {
+                return Response::err("shaper lock poisoned");
+            };
+            let snap = mon.to_snapshot(&shp);
+            Response {
+                ok: true,
+                error: None,
+                version: None,
+                shaper_available: None,
+                enabled: None,
+                snapshot: Some(snap),
+            }
+        }
+        Request::SetRule {
+            app_id,
+            download_limit_bps,
+            upload_limit_bps,
+            blocked,
+        } => {
+            let pids_map = monitor
+                .lock()
+                .ok()
+                .and_then(|m| shaper.lock().ok().map(|s| (m, s)))
+                .map(|(m, mut s)| {
+                    s.set_rule(AppRule {
+                        app_id,
+                        download_limit_bps,
+                        upload_limit_bps,
+                        blocked,
+                    });
+                    let pids = m.pids_for_rules(&s);
+                    s.sync(&pids);
+                    true
+                });
+
+            if pids_map.unwrap_or(false) {
+                Response::ok_simple()
+            } else {
+                Response::err("failed to update rule")
+            }
+        }
+        Request::ResetAll => {
+            if let Ok(mut shp) = shaper.lock() {
+                shp.reset_all();
+                let empty = std::collections::HashMap::new();
+                shp.sync(&empty);
+                Response::ok_simple()
+            } else {
+                Response::err("shaper lock poisoned")
+            }
+        }
+        Request::SetEnabled { enabled } => {
+            if let Ok(mon) = monitor.lock() {
+                if let Ok(mut shp) = shaper.lock() {
+                    shp.set_enabled(enabled);
+                    let pids = mon.pids_for_rules(&shp);
+                    shp.sync(&pids);
+                    return Response::ok_simple();
+                }
+            }
+            Response::err("failed to update enabled state")
+        }
+    }
+}

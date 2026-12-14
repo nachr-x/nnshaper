@@ -1,0 +1,375 @@
+use std::collections::{HashMap, VecDeque};
+use std::io::{BufRead, BufReader};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::ffi;
+use crate::process::{self, AppIdentity};
+use crate::protocol::{AppTrafficEntry, DaemonSnapshot, SpeedPoint};
+use crate::shaper::ShaperEngine;
+
+const HISTORY_LEN: usize = 60;
+const STALE_APP_TTL: Duration = Duration::from_secs(15);
+
+#[derive(Debug)]
+struct AppCounters {
+    identity: AppIdentity,
+    rx_bps: u64,
+    tx_bps: u64,
+    session_rx_bytes: u64,
+    session_tx_bytes: u64,
+    pids: Vec<i32>,
+    last_seen: Instant,
+}
+
+#[derive(Debug)]
+pub struct MonitorState {
+    pub primary_interface: String,
+    pub global_rx_bps: u64,
+    pub global_tx_bps: u64,
+    pub session_rx_bytes: u64,
+    pub session_tx_bytes: u64,
+    pub history: VecDeque<SpeedPoint>,
+    apps: HashMap<String, AppCounters>,
+    running_pids_by_app: HashMap<String, (AppIdentity, Vec<i32>)>,
+}
+
+impl MonitorState {
+    pub fn new() -> Self {
+        let mut history = VecDeque::with_capacity(HISTORY_LEN);
+        for _ in 0..HISTORY_LEN {
+            history.push_back(SpeedPoint {
+                rx_bps: 0,
+                tx_bps: 0,
+            });
+        }
+        Self {
+            primary_interface: "en0".to_string(),
+            global_rx_bps: 0,
+            global_tx_bps: 0,
+            session_rx_bytes: 0,
+            session_tx_bytes: 0,
+            history,
+            apps: HashMap::new(),
+            running_pids_by_app: HashMap::new(),
+        }
+    }
+
+    pub fn update_global(&mut self, rx_bps: u64, tx_bps: u64, d_rx: u64, d_tx: u64, primary_if: String) {
+        self.primary_interface = primary_if;
+        self.global_rx_bps = rx_bps;
+        self.global_tx_bps = tx_bps;
+        self.session_rx_bytes = self.session_rx_bytes.saturating_add(d_rx);
+        self.session_tx_bytes = self.session_tx_bytes.saturating_add(d_tx);
+        if self.history.len() >= HISTORY_LEN {
+            self.history.pop_front();
+        }
+        self.history.push_back(SpeedPoint { rx_bps, tx_bps });
+    }
+
+    pub fn apply_nettop_sample(&mut self, sample: HashMap<String, (AppIdentity, u64, u64, Vec<i32>)>, elapsed_secs: f64) {
+        let now = Instant::now();
+        let scale = if elapsed_secs > 0.2 { 1.0 / elapsed_secs } else { 1.0 };
+
+        // Reset instant rates for existing apps before applying new sample
+        for counter in self.apps.values_mut() {
+            counter.rx_bps = 0;
+            counter.tx_bps = 0;
+        }
+
+        for (app_id, (ident, rx, tx, pids)) in sample {
+            let rx_bps = ((rx as f64) * scale) as u64;
+            let tx_bps = ((tx as f64) * scale) as u64;
+            let entry = self.apps.entry(app_id).or_insert_with(|| AppCounters {
+                identity: ident,
+                rx_bps: 0,
+                tx_bps: 0,
+                session_rx_bytes: 0,
+                session_tx_bytes: 0,
+                pids: Vec::new(),
+                last_seen: now,
+            });
+            entry.rx_bps = rx_bps;
+            entry.tx_bps = tx_bps;
+            entry.session_rx_bytes = entry.session_rx_bytes.saturating_add(rx);
+            entry.session_tx_bytes = entry.session_tx_bytes.saturating_add(tx);
+            if !pids.is_empty() {
+                entry.pids = pids;
+            }
+            entry.last_seen = now;
+        }
+
+        self.apps.retain(|_, v| {
+            v.session_rx_bytes > 0
+                || v.session_tx_bytes > 0
+                || now.duration_since(v.last_seen) < STALE_APP_TTL
+        });
+    }
+
+    pub fn update_running_pids(&mut self, pid_map: HashMap<String, (AppIdentity, Vec<i32>)>) {
+        self.running_pids_by_app = pid_map;
+    }
+
+    pub fn pids_for_rules(&self, shaper: &ShaperEngine) -> HashMap<String, Vec<i32>> {
+        let mut out = HashMap::new();
+        for app_id in shaper.rules.keys() {
+            let mut merged: Vec<i32> = Vec::new();
+            if let Some((_, pids)) = self.running_pids_by_app.get(app_id) {
+                merged.extend(pids.iter().copied());
+            }
+            if let Some(counter) = self.apps.get(app_id) {
+                for &pid in &counter.pids {
+                    if !merged.contains(&pid) {
+                        merged.push(pid);
+                    }
+                }
+            }
+            out.insert(app_id.clone(), merged);
+        }
+        out
+    }
+
+    pub fn to_snapshot(&self, shaper: &ShaperEngine) -> DaemonSnapshot {
+        let mut entries: HashMap<String, AppTrafficEntry> = HashMap::new();
+
+        for (app_id, counter) in &self.apps {
+            let rule = shaper.rules.get(app_id).cloned();
+            let pids = self
+                .running_pids_by_app
+                .get(app_id)
+                .map(|(_, p)| p.clone())
+                .unwrap_or_else(|| counter.pids.clone());
+            let active_ports_count = shaper.active_ports_by_app.get(app_id).copied().unwrap_or(0);
+            entries.insert(
+                app_id.clone(),
+                AppTrafficEntry {
+                    app_id: app_id.clone(),
+                    name: counter.identity.name.clone(),
+                    bundle_path: counter.identity.bundle_path.clone(),
+                    rx_bps: counter.rx_bps,
+                    tx_bps: counter.tx_bps,
+                    session_rx_bytes: counter.session_rx_bytes,
+                    session_tx_bytes: counter.session_tx_bytes,
+                    pids,
+                    active_ports_count,
+                    rule,
+                },
+            );
+        }
+
+        // Ensure ruled apps remain visible even if they currently have 0 traffic
+        for (app_id, rule) in &shaper.rules {
+            if entries.contains_key(app_id) {
+                continue;
+            }
+            let (name, bundle_path, pids) = if let Some((ident, p)) = self.running_pids_by_app.get(app_id) {
+                (ident.name.clone(), ident.bundle_path.clone(), p.clone())
+            } else {
+                let fallback_name = app_id
+                    .strip_prefix("bin:")
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| {
+                        std::path::Path::new(app_id)
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or(app_id)
+                            .to_string()
+                    });
+                let bp = if app_id.ends_with(".app") {
+                    Some(app_id.clone())
+                } else {
+                    None
+                };
+                (fallback_name, bp, Vec::new())
+            };
+
+            let active_ports_count = shaper.active_ports_by_app.get(app_id).copied().unwrap_or(0);
+            entries.insert(
+                app_id.clone(),
+                AppTrafficEntry {
+                    app_id: app_id.clone(),
+                    name,
+                    bundle_path,
+                    rx_bps: 0,
+                    tx_bps: 0,
+                    session_rx_bytes: 0,
+                    session_tx_bytes: 0,
+                    pids,
+                    active_ports_count,
+                    rule: Some(rule.clone()),
+                },
+            );
+        }
+
+        let mut list: Vec<AppTrafficEntry> = entries
+            .into_values()
+            .filter(|e| e.rule.is_some() || e.rx_bps > 0 || e.tx_bps > 0 || e.session_rx_bytes > 0 || e.session_tx_bytes > 0)
+            .collect();
+
+        list.sort_by(|a, b| {
+            let a_speed = a.rx_bps.saturating_add(a.tx_bps);
+            let b_speed = b.rx_bps.saturating_add(b.tx_bps);
+            b_speed
+                .cmp(&a_speed)
+                .then_with(|| b.rule.is_some().cmp(&a.rule.is_some()))
+                .then_with(|| {
+                    (b.session_rx_bytes.saturating_add(b.session_tx_bytes))
+                        .cmp(&(a.session_rx_bytes.saturating_add(a.session_tx_bytes)))
+                })
+                .then_with(|| a.name.cmp(&b.name))
+        });
+
+        if list.len() > 50 {
+            list.retain(|e| e.rule.is_some() || e.rx_bps > 0 || e.tx_bps > 0);
+            list.truncate(50);
+        }
+
+        DaemonSnapshot {
+            primary_interface: self.primary_interface.clone(),
+            global_rx_bps: self.global_rx_bps,
+            global_tx_bps: self.global_tx_bps,
+            session_rx_bytes: self.session_rx_bytes,
+            session_tx_bytes: self.session_tx_bytes,
+            shaper_enabled: shaper.enabled,
+            shaper_available: shaper.available,
+            history: self.history.iter().cloned().collect(),
+            apps: list,
+        }
+    }
+}
+
+pub fn spawn_interface_sampler(
+    monitor: Arc<Mutex<MonitorState>>,
+    running: Arc<AtomicBool>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut prev = ffi::global_if_bytes();
+        let mut prev_time = Instant::now();
+        let mut tick_count: u64 = 0;
+
+        while running.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_secs(1));
+            if !running.load(Ordering::Relaxed) {
+                break;
+            }
+            let now = Instant::now();
+            let dt = now.duration_since(prev_time).as_secs_f64().max(0.1);
+
+            if let Some((rx, tx, primary_if)) = ffi::global_if_bytes() {
+                if let Some((prx, ptx, _)) = prev {
+                    let d_rx = rx.saturating_sub(prx);
+                    let d_tx = tx.saturating_sub(ptx);
+                    let rx_bps = ((d_rx as f64) / dt) as u64;
+                    let tx_bps = ((d_tx as f64) / dt) as u64;
+                    if let Ok(mut guard) = monitor.lock() {
+                        guard.update_global(rx_bps, tx_bps, d_rx, d_tx, primary_if.clone());
+                    }
+                } else if let Ok(mut guard) = monitor.lock() {
+                    guard.primary_interface = primary_if.clone();
+                }
+                prev = Some((rx, tx, primary_if));
+                prev_time = now;
+            }
+
+            if tick_count % 2 == 0 {
+                let pid_map = process::snapshot_running_app_pids();
+                if let Ok(mut guard) = monitor.lock() {
+                    guard.update_running_pids(pid_map);
+                }
+            }
+            tick_count = tick_count.wrapping_add(1);
+        }
+    })
+}
+
+pub fn spawn_nettop_collector(
+    monitor: Arc<Mutex<MonitorState>>,
+    running: Arc<AtomicBool>,
+    child_pid_out: Arc<AtomicI32>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        while running.load(Ordering::Relaxed) {
+            let Ok(mut child) = Command::new("/usr/bin/nettop")
+                .args(["-P", "-L", "0", "-s", "1", "-n", "-d", "-J", "bytes_in,bytes_out"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+            else {
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            };
+            child_pid_out.store(child.id() as i32, Ordering::Relaxed);
+
+            if let Some(stdout) = child.stdout.take() {
+                let reader = BufReader::new(stdout);
+                let mut current_sample: HashMap<String, (AppIdentity, u64, u64, Vec<i32>)> =
+                    HashMap::new();
+                let mut last_flush = Instant::now();
+                let mut header_count: u64 = 0;
+
+                for line_res in reader.lines() {
+                    if !running.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let Ok(line) = line_res else {
+                        break;
+                    };
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    if trimmed.starts_with(',') {
+                        if header_count >= 1 {
+                            let now = Instant::now();
+                            let dt = now.duration_since(last_flush).as_secs_f64();
+                            last_flush = now;
+                            let batch = std::mem::take(&mut current_sample);
+                            // Sample 1 (between header 1 and header 2) is cumulative since boot;
+                            // discard its byte counters and only apply delta samples (header_count >= 2).
+                            if header_count >= 2 {
+                                if let Ok(mut guard) = monitor.lock() {
+                                    guard.apply_nettop_sample(batch, dt);
+                                }
+                            }
+                        }
+                        header_count += 1;
+                        continue;
+                    }
+
+                    let parts: Vec<&str> = trimmed.split(',').collect();
+                    if parts.len() < 3 {
+                        continue;
+                    }
+                    let Some((proc_label, pid_str)) = parts[0].rsplit_once('.') else {
+                        continue;
+                    };
+                    let Ok(pid) = pid_str.parse::<i32>() else {
+                        continue;
+                    };
+                    let rx: u64 = parts[1].trim().parse().unwrap_or(0);
+                    let tx: u64 = parts[2].trim().parse().unwrap_or(0);
+
+                    if let Some(ident) = process::resolve_pid_identity(pid, Some(proc_label)) {
+                        let entry = current_sample
+                            .entry(ident.app_id.clone())
+                            .or_insert_with(|| (ident, 0, 0, Vec::new()));
+                        entry.1 = entry.1.saturating_add(rx);
+                        entry.2 = entry.2.saturating_add(tx);
+                        if !entry.3.contains(&pid) {
+                            entry.3.push(pid);
+                        }
+                    }
+                }
+            }
+
+            child_pid_out.store(0, Ordering::Relaxed);
+            let _ = child.kill();
+            let _ = child.wait();
+            if running.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        }
+    })
+}

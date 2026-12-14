@@ -1,0 +1,224 @@
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <libproc.h>
+#include <net/if.h>
+#include <net/if_dl.h>
+#include <netinet/in.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/proc_info.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+typedef struct {
+    uint16_t local_port;
+    uint16_t remote_port;
+    uint8_t proto;   /* 6 = TCP, 17 = UDP */
+    uint8_t is_ipv6; /* 0 = IPv4, 1 = IPv6 */
+} nn_port_entry;
+
+int32_t nn_list_pids(int32_t *out_pids, int32_t max_pids) {
+    if (!out_pids || max_pids <= 0) {
+        return 0;
+    }
+    int needed = proc_listallpids(NULL, 0);
+    if (needed <= 0) {
+        return 0;
+    }
+    int cap = needed + 64;
+    int *buf = (int *)malloc((size_t)cap * sizeof(int));
+    if (!buf) {
+        return 0;
+    }
+    int bytes = proc_listallpids(buf, cap * (int)sizeof(int));
+    if (bytes <= 0) {
+        free(buf);
+        return 0;
+    }
+    int count = bytes / (int)sizeof(int);
+    int written = 0;
+    for (int i = 0; i < count && written < max_pids; i++) {
+        if (buf[i] > 0) {
+            out_pids[written++] = (int32_t)buf[i];
+        }
+    }
+    free(buf);
+    return written;
+}
+
+int32_t nn_pid_path(int32_t pid, char *buf, uint32_t buf_len) {
+    if (!buf || buf_len == 0 || pid <= 0) {
+        return 0;
+    }
+    int ret = proc_pidpath((int)pid, buf, buf_len);
+    if (ret <= 0) {
+        buf[0] = '\0';
+        return 0;
+    }
+    return (int32_t)ret;
+}
+
+int32_t nn_pid_inet_ports(int32_t pid, nn_port_entry *out_entries, int32_t max_entries) {
+    if (pid <= 0 || !out_entries || max_entries <= 0) {
+        return 0;
+    }
+
+    int buf_size = proc_pidinfo((int)pid, PROC_PIDLISTFDS, 0, NULL, 0);
+    if (buf_size <= 0) {
+        return 0;
+    }
+    buf_size += (int)(16 * sizeof(struct proc_fdinfo));
+    struct proc_fdinfo *fds = (struct proc_fdinfo *)malloc((size_t)buf_size);
+    if (!fds) {
+        return 0;
+    }
+
+    int actual_bytes = proc_pidinfo((int)pid, PROC_PIDLISTFDS, 0, fds, buf_size);
+    if (actual_bytes <= 0) {
+        free(fds);
+        return 0;
+    }
+
+    int num_fds = actual_bytes / (int)sizeof(struct proc_fdinfo);
+    int written = 0;
+
+    for (int i = 0; i < num_fds && written < max_entries; i++) {
+        if (fds[i].proc_fdtype != PROX_FDTYPE_SOCKET) {
+            continue;
+        }
+        struct socket_fdinfo si;
+        int ret = proc_pidfdinfo((int)pid, fds[i].proc_fd, PROC_PIDFDSOCKETINFO, &si, (int)sizeof(si));
+        if (ret < (int)sizeof(si)) {
+            continue;
+        }
+
+        int family = si.psi.soi_family;
+        if (family != AF_INET && family != AF_INET6) {
+            continue;
+        }
+        uint8_t is_ipv6 = (family == AF_INET6) ? 1 : 0;
+
+        if (si.psi.soi_kind == SOCKINFO_TCP) {
+            int state = si.psi.soi_proto.pri_tcp.tcpsi_state;
+            if (state == TSI_S_LISTEN || state == TSI_S_CLOSED) {
+                continue;
+            }
+            uint16_t lport = ntohs((uint16_t)si.psi.soi_proto.pri_tcp.tcpsi_ini.insi_lport);
+            uint16_t fport = ntohs((uint16_t)si.psi.soi_proto.pri_tcp.tcpsi_ini.insi_fport);
+            if (lport == 0) {
+                continue;
+            }
+            out_entries[written].local_port = lport;
+            out_entries[written].remote_port = fport;
+            out_entries[written].proto = 6;
+            out_entries[written].is_ipv6 = is_ipv6;
+            written++;
+        } else if (si.psi.soi_kind == SOCKINFO_IN && si.psi.soi_protocol == IPPROTO_UDP) {
+            uint16_t lport = ntohs((uint16_t)si.psi.soi_proto.pri_in.insi_lport);
+            uint16_t fport = ntohs((uint16_t)si.psi.soi_proto.pri_in.insi_fport);
+            if (lport == 0) {
+                continue;
+            }
+            out_entries[written].local_port = lport;
+            out_entries[written].remote_port = fport;
+            out_entries[written].proto = 17;
+            out_entries[written].is_ipv6 = is_ipv6;
+            written++;
+        }
+    }
+
+    free(fds);
+    return written;
+}
+
+static int is_excluded_if(const char *name) {
+    static const char *prefixes[] = {
+        "lo", "awdl", "llw", "anpi", "anri", "bridge", "gif", "stf", "utun", "ap", "nan", "XHC"
+    };
+    size_t n = sizeof(prefixes) / sizeof(prefixes[0]);
+    for (size_t i = 0; i < n; i++) {
+        size_t len = strlen(prefixes[i]);
+        if (strncmp(name, prefixes[i], len) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int32_t nn_global_if_bytes(uint64_t *out_rx, uint64_t *out_tx, char *out_primary_if, uint32_t if_buf_len) {
+    struct ifaddrs *ifap = NULL;
+    if (getifaddrs(&ifap) != 0 || !ifap) {
+        return -1;
+    }
+
+    uint64_t total_rx = 0;
+    uint64_t total_tx = 0;
+    uint64_t best_en_bytes = 0;
+    char best_if[64] = {0};
+
+    for (struct ifaddrs *ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
+        if (!ifa->ifa_name || !ifa->ifa_addr || !ifa->ifa_data) {
+            continue;
+        }
+        if (ifa->ifa_addr->sa_family != AF_LINK) {
+            continue;
+        }
+        unsigned int flags = ifa->ifa_flags;
+        if ((flags & IFF_LOOPBACK) != 0) {
+            continue;
+        }
+        if ((flags & (IFF_UP | IFF_RUNNING)) != (IFF_UP | IFF_RUNNING)) {
+            continue;
+        }
+        if (is_excluded_if(ifa->ifa_name)) {
+            continue;
+        }
+
+        const struct if_data *ifd = (const struct if_data *)ifa->ifa_data;
+        uint64_t rx = (uint64_t)ifd->ifi_ibytes;
+        uint64_t tx = (uint64_t)ifd->ifi_obytes;
+        total_rx += rx;
+        total_tx += tx;
+
+        uint64_t sum = rx + tx;
+        if (strncmp(ifa->ifa_name, "en", 2) == 0) {
+            if (best_if[0] == '\0' || sum > best_en_bytes) {
+                best_en_bytes = sum;
+                snprintf(best_if, sizeof(best_if), "%s", ifa->ifa_name);
+            }
+        } else if (best_if[0] == '\0') {
+            snprintf(best_if, sizeof(best_if), "%s", ifa->ifa_name);
+        }
+    }
+
+    freeifaddrs(ifap);
+
+    if (out_rx) {
+        *out_rx = total_rx;
+    }
+    if (out_tx) {
+        *out_tx = total_tx;
+    }
+    if (out_primary_if && if_buf_len > 0) {
+        if (best_if[0] != '\0') {
+            snprintf(out_primary_if, if_buf_len, "%s", best_if);
+        } else {
+            snprintf(out_primary_if, if_buf_len, "%s", "en0");
+        }
+    }
+    return 0;
+}
+
+int32_t nn_is_root(void) {
+    return (geteuid() == 0) ? 1 : 0;
+}
+
+int32_t nn_chown_staff(const char *path) {
+    if (!path) {
+        return -1;
+    }
+    /* group 20 is 'staff' on macOS */
+    return (int32_t)chown(path, 0, 20);
+}

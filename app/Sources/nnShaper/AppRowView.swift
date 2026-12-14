@@ -1,0 +1,337 @@
+import AppKit
+import SwiftUI
+
+struct AppRowView: View {
+    @ObservedObject var store: AppStore
+    let app: AppTrafficEntry
+    let speedUnit: SpeedUnit
+    let isExpanded: Bool
+    let shaperAvailable: Bool
+    let onToggleExpand: () -> Void
+    let onApplyRule: (_ downloadBps: UInt64?, _ uploadBps: UInt64?, _ blocked: Bool) -> Void
+
+    private var isHovered: Bool {
+        store.hoveredAppId == app.appId
+    }
+
+    private var dlSliderBinding: Binding<Double> {
+        Binding(
+            get: {
+                store.draftDlSlider[app.appId] ?? ThrottleScale.sliderFromBps(app.rule?.downloadLimitBps)
+            },
+            set: { newVal in
+                store.draftDlSlider[app.appId] = newVal
+            }
+        )
+    }
+
+    private var ulSliderBinding: Binding<Double> {
+        Binding(
+            get: {
+                store.draftUlSlider[app.appId] ?? ThrottleScale.sliderFromBps(app.rule?.uploadLimitBps)
+            },
+            set: { newVal in
+                store.draftUlSlider[app.appId] = newVal
+            }
+        )
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            headerRow
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 12) {
+                    downloadLimitSection
+                    uploadLimitSection
+                    blockActionSection
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+                .padding(.bottom, 12)
+                .background(Theme.surfaceLowest.opacity(0.65))
+                .overlay(alignment: .top) {
+                    Divider().background(Theme.outlineVariant.opacity(0.4))
+                }
+            }
+        }
+        .background(rowBackground)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
+                .stroke(isExpanded || isHovered ? Theme.outlineVariant.opacity(0.7) : Color.clear, lineWidth: 1)
+        )
+        .opacity(app.isBlocked && !isHovered && !isExpanded ? 0.68 : 1.0)
+        .onHover { hovering in
+            if hovering {
+                store.hoveredAppId = app.appId
+            } else if store.hoveredAppId == app.appId {
+                store.hoveredAppId = nil
+            }
+        }
+    }
+
+    private var rowBackground: Color {
+        if isExpanded {
+            return Theme.surfaceContainer
+        } else if isHovered {
+            return Theme.surfaceContainer.opacity(0.9)
+        } else {
+            return Theme.surfaceContainer.opacity(0.55)
+        }
+    }
+
+    private var headerRow: some View {
+        HStack(spacing: 10) {
+            appIconView
+                .frame(width: 28, height: 28)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(app.name)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(Theme.onSurface)
+                        .lineLimit(1)
+
+                    if app.isBlocked {
+                        badgeView(text: "Blocked", bg: Theme.blockedContainer, fg: Theme.onBlockedContainer)
+                    } else if let dl = app.rule?.downloadLimitBps {
+                        badgeView(
+                            text: "\(SpeedFormatter.formatRate(dl, unit: speedUnit)) Cap",
+                            bg: Theme.throttledContainer,
+                            fg: Theme.onThrottledContainer
+                        )
+                    } else if let ul = app.rule?.uploadLimitBps {
+                        badgeView(
+                            text: "↑ \(SpeedFormatter.formatRate(ul, unit: speedUnit)) Cap",
+                            bg: Theme.throttledContainer,
+                            fg: Theme.onThrottledContainer
+                        )
+                    }
+                }
+
+                if app.isBlocked {
+                    Text("0 B/s")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundColor(Theme.onSurfaceVariant)
+                } else {
+                    Text("↓ \(SpeedFormatter.formatRate(app.rxBps, unit: speedUnit)) · ↑ \(SpeedFormatter.formatRate(app.txBps, unit: speedUnit))")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundColor(Theme.onSurfaceVariant)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            if app.isBlocked && !isHovered && !isExpanded {
+                Image(systemName: "nosign")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Theme.coralRed)
+            } else if isHovered || isExpanded {
+                quickActionButtons
+            }
+
+            Image(systemName: "chevron.down")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(Theme.onSurfaceVariant)
+                .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                .animation(.easeOut(duration: 0.18), value: isExpanded)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            onToggleExpand()
+        }
+    }
+
+    private var quickActionButtons: some View {
+        HStack(spacing: 4) {
+            Button {
+                if !isExpanded {
+                    onToggleExpand()
+                } else {
+                    store.draftDlSlider.removeValue(forKey: app.appId)
+                    onApplyRule(250 * 1024, app.rule?.uploadLimitBps, false)
+                }
+            } label: {
+                Image(systemName: "speedometer")
+                    .font(.system(size: 12.5))
+                    .foregroundColor(app.isLimited ? Theme.amberThrottle : Theme.onSurfaceVariant)
+                    .frame(width: 24, height: 24)
+                    .background(Theme.surfaceContainerHighest.opacity(0.8))
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .help("Throttle \(app.name)")
+
+            Button {
+                onApplyRule(app.rule?.downloadLimitBps, app.rule?.uploadLimitBps, !app.isBlocked)
+            } label: {
+                Image(systemName: "nosign")
+                    .font(.system(size: 12.5))
+                    .foregroundColor(app.isBlocked ? Theme.coralRed : Theme.onSurfaceVariant)
+                    .frame(width: 24, height: 24)
+                    .background(Theme.surfaceContainerHighest.opacity(0.8))
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .help(app.isBlocked ? "Unblock \(app.name)" : "Block Network for \(app.name)")
+        }
+    }
+
+    @ViewBuilder
+    private var downloadLimitSection: some View {
+        let currentDraft = store.draftDlSlider[app.appId]
+        let previewDl: UInt64? = currentDraft.map { ThrottleScale.bpsFromSlider($0) } ?? app.rule?.downloadLimitBps
+        let sliderVal = currentDraft ?? ThrottleScale.sliderFromBps(app.rule?.downloadLimitBps)
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Download Limit")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(Theme.onSurfaceVariant)
+                Spacer()
+                Text(previewDl.map { SpeedFormatter.formatRate($0, unit: speedUnit) } ?? "Unlimited (∞)")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundColor(previewDl == nil ? Theme.electricBlue : Theme.amberThrottle)
+            }
+
+            Slider(value: dlSliderBinding, in: 0...1) { editing in
+                if !editing {
+                    let val = store.draftDlSlider.removeValue(forKey: app.appId) ?? sliderVal
+                    let targetBps = ThrottleScale.bpsFromSlider(val)
+                    onApplyRule(targetBps, app.rule?.uploadLimitBps, false)
+                }
+            }
+            .tint(previewDl == nil ? Theme.electricBlue : Theme.amberThrottle)
+
+            HStack(spacing: 6) {
+                ForEach(ThrottleScale.presets) { preset in
+                    presetChip(preset)
+                }
+            }
+        }
+    }
+
+    private func presetChip(_ preset: ThrottleScale.Preset) -> some View {
+        let isMatch = app.rule?.downloadLimitBps == preset.bytesPerSec && !app.isBlocked
+        return Button {
+            store.draftDlSlider.removeValue(forKey: app.appId)
+            onApplyRule(preset.bytesPerSec, app.rule?.uploadLimitBps, false)
+        } label: {
+            Text(preset.label)
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+                .background(isMatch ? Theme.throttledContainer : Theme.surfaceContainerHigh)
+                .foregroundColor(isMatch ? Theme.onThrottledContainer : Theme.onSurfaceVariant)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .stroke(
+                            isMatch ? Theme.amberThrottle.opacity(0.45) : Theme.outlineVariant.opacity(0.5),
+                            lineWidth: 1
+                        )
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var uploadLimitSection: some View {
+        let currentDraft = store.draftUlSlider[app.appId]
+        let previewUl: UInt64? = currentDraft.map { ThrottleScale.bpsFromSlider($0) } ?? app.rule?.uploadLimitBps
+        let sliderVal = currentDraft ?? ThrottleScale.sliderFromBps(app.rule?.uploadLimitBps)
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Upload Limit")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(Theme.onSurfaceVariant)
+                Spacer()
+                Text(previewUl.map { SpeedFormatter.formatRate($0, unit: speedUnit) } ?? "Unlimited (∞)")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundColor(previewUl == nil ? Theme.emeraldGreen : Theme.amberThrottle)
+            }
+
+            Slider(value: ulSliderBinding, in: 0...1) { editing in
+                if !editing {
+                    let val = store.draftUlSlider.removeValue(forKey: app.appId) ?? sliderVal
+                    let targetBps = ThrottleScale.bpsFromSlider(val)
+                    onApplyRule(app.rule?.downloadLimitBps, targetBps, false)
+                }
+            }
+            .tint(Theme.emeraldGreen)
+        }
+    }
+
+    private var blockActionSection: some View {
+        HStack {
+            Text(shaperAvailable ? "Drop all packets for \(app.name)" : "Requires nnshaperd in Settings")
+                .font(.system(size: 11.5))
+                .foregroundColor(Theme.onSurfaceVariant)
+                .lineLimit(1)
+            Spacer()
+            Button {
+                onApplyRule(app.rule?.downloadLimitBps, app.rule?.uploadLimitBps, !app.isBlocked)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: app.isBlocked ? "checkmark.shield" : "nosign")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(app.isBlocked ? "Unblock" : "Block Network")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(app.isBlocked ? Theme.surfaceContainerHighest : Theme.blockedContainer.opacity(0.85))
+                .foregroundColor(app.isBlocked ? Theme.onSurface : Theme.onBlockedContainer)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(app.isBlocked ? Theme.outlineVariant : Theme.coralRed.opacity(0.35), lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    @ViewBuilder
+    private var appIconView: some View {
+        if let path = app.bundlePath, FileManager.default.fileExists(atPath: path) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Theme.surfaceContainerHigh)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(Theme.outlineVariant.opacity(0.5), lineWidth: 1)
+                    )
+                Text(">_")
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundColor(Theme.emeraldGreen)
+            }
+        }
+    }
+
+    private func badgeView(text: String, bg: Color, fg: Color) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+            .monospacedDigit()
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(bg)
+            .foregroundColor(fg)
+            .clipShape(Capsule())
+    }
+}
