@@ -50,6 +50,7 @@ final class AppStore: ObservableObject {
     @Published var isManagingDaemon: Bool = false
     @Published var daemonActionMessage: String?
     @Published var isPopoverPinned: Bool = false
+    @Published var maxAppListHeight: CGFloat = 360
 
     var onOpenSettings: (() -> Void)?
     var onPinStateChanged: ((Bool) -> Void)?
@@ -129,6 +130,17 @@ final class AppStore: ObservableObject {
     func togglePopoverPinned() {
         isPopoverPinned.toggle()
         onPinStateChanged?(isPopoverPinned)
+    }
+
+    func updateMaxAppListHeight(forScreenVisibleHeight visibleHeight: CGFloat) {
+        let chromeHeight: CGFloat = 276
+        let targetTotalHeight = (visibleHeight * 0.60).rounded()
+        let maxSafe = max(220, visibleHeight - chromeHeight - 48)
+        let preferred = min(370, max(320, targetTotalHeight - chromeHeight))
+        let next = min(preferred, maxSafe)
+        if abs(maxAppListHeight - next) >= 1 {
+            maxAppListHeight = next
+        }
     }
 
     func toggleLimitEditor(appId: String, direction: LimitDirection, currentBps: UInt64?) {

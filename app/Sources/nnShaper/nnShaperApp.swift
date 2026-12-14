@@ -97,7 +97,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         pop.behavior = store.isPopoverPinned ? .applicationDefined : .transient
         pop.animates = true
         pop.delegate = self
-        pop.contentSize = NSSize(width: Theme.panelWidth, height: 520)
 
         let root = PopoverView(
             store: store,
@@ -109,8 +108,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 self?.quitApp(nil)
             }
         )
-        pop.contentViewController = NSHostingController(rootView: root)
+        let hosting = NSHostingController(rootView: root)
+        hosting.sizingOptions = [.preferredContentSize]
+        pop.contentViewController = hosting
         popover = pop
+        updatePopoverMaxHeight(for: statusItem?.button)
+    }
+
+    private func updatePopoverMaxHeight(for button: NSStatusBarButton?) {
+        let screen = button?.window?.screen ?? NSScreen.main ?? NSScreen.screens.first
+        let visibleHeight = screen?.visibleFrame.height ?? 900
+        store.updateMaxAppListHeight(forScreenVisibleHeight: visibleHeight)
     }
 
     @objc private func togglePopover(_ sender: AnyObject?) {
@@ -118,6 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if pop.isShown {
             closePopover()
         } else {
+            updatePopoverMaxHeight(for: button)
             pop.behavior = store.isPopoverPinned ? .applicationDefined : .transient
             store.handlePopoverWillOpen()
             pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)

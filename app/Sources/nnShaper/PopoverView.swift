@@ -45,6 +45,7 @@ struct PopoverView: View {
             footerBar
         }
         .frame(width: Theme.panelWidth)
+        .fixedSize(horizontal: false, vertical: true)
         .background(VisualEffectBackground(material: .popover, blendingMode: .behindWindow))
     }
 
@@ -283,6 +284,16 @@ struct PopoverView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 140)
             } else {
+                let collapsedRowHeight: CGFloat = 54
+                let expandedExtraHeight: CGFloat = {
+                    guard let expandedId = store.expandedAppId,
+                          items.contains(where: { $0.appId == expandedId })
+                    else { return 0 }
+                    return store.activeLimitEditor != nil ? 236 : 178
+                }()
+                let estimatedHeight = CGFloat(items.count) * collapsedRowHeight + expandedExtraHeight + 10
+                let listHeight = min(store.maxAppListHeight, max(160, estimatedHeight))
+
                 ScrollView {
                     LazyVStack(spacing: 4) {
                         ForEach(items) { app in
@@ -315,7 +326,7 @@ struct PopoverView: View {
                     .padding(.horizontal, 12)
                     .padding(.bottom, 10)
                 }
-                .frame(maxHeight: 330)
+                .frame(height: listHeight)
                 .onHover { hovering in
                     store.setAppListHovering(hovering)
                 }
