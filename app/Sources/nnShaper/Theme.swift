@@ -24,11 +24,11 @@ extension Color {
 }
 
 enum Theme {
-    // Brand & Semantic Accents (from design/code.html)
-    static let electricBlue = Color(hex: 0x3B82F6)
-    static let emeraldGreen = Color(hex: 0x10B981)
-    static let amberThrottle = Color(hex: 0xF59E0B)
-    static let coralRed = Color(hex: 0xFB7185)
+    // Brand & Semantic Accents (adaptive for WCAG AA contrast on Light frosted glass)
+    static let electricBlue = Color.adaptive(dark: 0x3B82F6, light: 0x2563EB)
+    static let emeraldGreen = Color.adaptive(dark: 0x10B981, light: 0x047857)
+    static let amberThrottle = Color.adaptive(dark: 0xF59E0B, light: 0xB45309)
+    static let coralRed = Color.adaptive(dark: 0xFB7185, light: 0xE11D48)
 
     // Menu Bar Compact Tokens
     static let menuDownload = Color.adaptive(dark: 0xADC6FF, light: 0x005AC2)
