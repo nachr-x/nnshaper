@@ -1,4 +1,4 @@
-.PHONY: all daemon app bundle test install-daemon uninstall-daemon clean
+.PHONY: all daemon app icon bundle test install-daemon uninstall-daemon clean
 
 all: bundle
 
@@ -7,6 +7,9 @@ daemon:
 
 app:
 	cd app && swift build -c release
+
+icon:
+	bash scripts/make-icns.sh
 
 bundle: daemon app
 	bash scripts/bundle-app.sh

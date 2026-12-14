@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/AppIcon.png" width="96" height="96" alt="nnShaper icon" />
+</p>
+
 # nnShaper
 
 **Native Network Shaper for macOS** — Menu bar live bandwidth monitor & per-app kernel traffic shaper (`pf` + `dummynet`), built with **SwiftUI + Rust**.

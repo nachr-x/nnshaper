@@ -26,6 +26,9 @@ cp "${APP_BIN}" "${BUNDLE_DIR}/Contents/MacOS/nnShaper"
 cp "${DAEMON_BIN}" "${BUNDLE_DIR}/Contents/Resources/nnshaperd"
 cp "${SCRIPT_DIR}/install-daemon.sh" "${BUNDLE_DIR}/Contents/Resources/install-daemon.sh"
 cp "${SCRIPT_DIR}/uninstall-daemon.sh" "${BUNDLE_DIR}/Contents/Resources/uninstall-daemon.sh"
+if [[ -f "${ROOT_DIR}/assets/AppIcon.icns" ]]; then
+  cp "${ROOT_DIR}/assets/AppIcon.icns" "${BUNDLE_DIR}/Contents/Resources/AppIcon.icns"
+fi
 
 chmod 0755 "${BUNDLE_DIR}/Contents/MacOS/nnShaper" \
   "${BUNDLE_DIR}/Contents/Resources/nnshaperd" \
@@ -41,6 +44,8 @@ cat > "${BUNDLE_DIR}/Contents/Info.plist" <<'EOF'
     <string>en</string>
     <key>CFBundleExecutable</key>
     <string>nnShaper</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>dev.nachr.nnshaper</string>
     <key>CFBundleInfoDictionaryVersion</key>
