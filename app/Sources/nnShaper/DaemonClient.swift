@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-final class DaemonClient {
+final class DaemonClient: @unchecked Sendable {
     private let socketPath: String
     private var fd: Int32 = -1
     private let lock = NSLock()

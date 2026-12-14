@@ -1,16 +1,21 @@
 #include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <ifaddrs.h>
 #include <libproc.h>
 #include <net/if.h>
 #include <net/if_dl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/proc_info.h>
 #include <sys/socket.h>
+#include <termios.h>
 #include <unistd.h>
+#include <util.h>
 
 typedef struct {
     uint16_t local_port;
@@ -221,4 +226,47 @@ int32_t nn_chown_staff(const char *path) {
     }
     /* group 20 is 'staff' on macOS */
     return (int32_t)chown(path, 0, 20);
+}
+
+int32_t nn_open_pty(int32_t *out_master, int32_t *out_slave) {
+    if (!out_master || !out_slave) {
+        return -1;
+    }
+    int master = -1;
+    int slave = -1;
+    if (openpty(&master, &slave, NULL, NULL, NULL) != 0) {
+        return -1;
+    }
+
+    struct termios tio;
+    if (tcgetattr(slave, &tio) == 0) {
+        tio.c_lflag &= ~(tcflag_t)ECHO;
+        tio.c_oflag &= ~(tcflag_t)ONLCR;
+        (void)tcsetattr(slave, TCSANOW, &tio);
+    }
+
+    int flags = fcntl(master, F_GETFD);
+    if (flags >= 0) {
+        (void)fcntl(master, F_SETFD, flags | FD_CLOEXEC);
+    }
+
+    *out_master = (int32_t)master;
+    *out_slave = (int32_t)slave;
+    return 0;
+}
+
+int32_t nn_poll_read(int32_t fd, int32_t timeout_ms) {
+    struct pollfd pfd;
+    pfd.fd = fd;
+    pfd.events = POLLIN;
+    pfd.revents = 0;
+
+    int ret = poll(&pfd, 1, timeout_ms);
+    if (ret > 0) {
+        return 1;
+    }
+    if (ret == 0 || (ret < 0 && errno == EINTR)) {
+        return 0;
+    }
+    return -1;
 }

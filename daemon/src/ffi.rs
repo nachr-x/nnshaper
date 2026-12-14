@@ -22,6 +22,8 @@ extern "C" {
     ) -> i32;
     fn nn_is_root() -> i32;
     fn nn_chown_staff(path: *const c_char) -> i32;
+    fn nn_open_pty(out_master: *mut i32, out_slave: *mut i32) -> i32;
+    fn nn_poll_read(fd: i32, timeout_ms: i32) -> i32;
 }
 
 pub fn list_pids() -> Vec<i32> {
@@ -97,4 +99,19 @@ pub fn chown_staff(path: &str) -> bool {
         return false;
     };
     unsafe { nn_chown_staff(c_path.as_ptr()) == 0 }
+}
+
+pub fn open_pty() -> Option<(i32, i32)> {
+    let mut master: i32 = -1;
+    let mut slave: i32 = -1;
+    let rc = unsafe { nn_open_pty(&mut master, &mut slave) };
+    if rc == 0 && master >= 0 && slave >= 0 {
+        Some((master, slave))
+    } else {
+        None
+    }
+}
+
+pub fn poll_read(fd: i32, timeout_ms: i32) -> i32 {
+    unsafe { nn_poll_read(fd, timeout_ms) }
 }

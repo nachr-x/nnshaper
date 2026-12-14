@@ -13,7 +13,7 @@ enum NNShaperLauncher {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let store = AppStore()
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
@@ -63,6 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let pop = NSPopover()
         pop.behavior = .transient
         pop.animates = true
+        pop.delegate = self
         pop.contentSize = NSSize(width: Theme.panelWidth, height: 520)
 
         let root = PopoverView(
@@ -84,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if pop.isShown {
             closePopover()
         } else {
+            store.handlePopoverWillOpen()
             pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             NSApp.activate(ignoringOtherApps: true)
             startOutsideClickMonitor()
@@ -96,6 +98,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSEvent.removeMonitor(monitor)
             eventMonitor = nil
         }
+        store.handlePopoverDidClose()
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        if let monitor = eventMonitor {
+            NSEvent.removeMonitor(monitor)
+            eventMonitor = nil
+        }
+        store.handlePopoverDidClose()
     }
 
     private func startOutsideClickMonitor() {

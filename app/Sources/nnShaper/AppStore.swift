@@ -5,16 +5,35 @@ import ServiceManagement
 @MainActor
 final class AppStore: ObservableObject {
     @Published var snapshot: DaemonSnapshot = .empty
+    @Published var menuBarRxBps: UInt64 = 0
+    @Published var menuBarTxBps: UInt64 = 0
+    @Published var displayAppRates: [String: DisplayRate] = [:]
+    @Published private(set) var orderedAppIds: [String] = []
     @Published var isDaemonConnected: Bool = false
     @Published var selectedFilter: AppFilterTab = .active
     @Published var searchText: String = ""
-    @Published var expandedAppId: String?
-    @Published var hoveredAppId: String?
-    @Published var draftDlSlider: [String: Double] = [:]
-    @Published var draftUlSlider: [String: Double] = [:]
+    @Published var expandedAppId: String? {
+        didSet { syncInteractionFreeze() }
+    }
+    @Published var hoveredAppId: String? {
+        didSet { syncInteractionFreeze() }
+    }
+    @Published var draftDlSlider: [String: Double] = [:] {
+        didSet { syncInteractionFreeze() }
+    }
+    @Published var draftUlSlider: [String: Double] = [:] {
+        didSet { syncInteractionFreeze() }
+    }
     @Published var speedUnit: SpeedUnit {
         didSet {
             UserDefaults.standard.set(speedUnit.rawValue, forKey: "nnshaper.speedUnit")
+        }
+    }
+    @Published var menuBarNoiseThreshold: MenuBarNoiseThreshold {
+        didSet {
+            UserDefaults.standard.set(Int(menuBarNoiseThreshold.rawValue), forKey: "nnshaper.menuBarNoiseThreshold")
+            recomputeDisplayRates(resetSmoothing: true)
+            refreshAppOrder(force: !isActivelyInteractingWithList && !isSortGraceFrozen)
         }
     }
     @Published var launchAtLogin: Bool = false
@@ -27,10 +46,25 @@ final class AppStore: ObservableObject {
     private let localMonitor = LocalMonitor()
     private let workerQueue = DispatchQueue(label: "dev.nachr.nnshaper.poll", qos: .utility)
     private var timer: Timer?
+    private var smoothedMenuBarRx: Double = 0
+    private var smoothedMenuBarTx: Double = 0
+    private var smoothedAppRates: [String: (rx: Double, tx: Double)] = [:]
+    private var isHoveringAppList: Bool = false
+    private var isSortGraceFrozen: Bool = false
+    private var lastActivelyInteracting: Bool = false
+    private var lastReorderTime: Date = .distantPast
+    private var unfreezeWorkItem: DispatchWorkItem?
+    private var pendingForceReorderOnNextSnapshot: Bool = false
 
     init() {
         let savedUnit = UserDefaults.standard.string(forKey: "nnshaper.speedUnit")
         self.speedUnit = SpeedUnit(rawValue: savedUnit ?? "") ?? .bytesPerSec
+        if let savedThreshold = UserDefaults.standard.object(forKey: "nnshaper.menuBarNoiseThreshold") as? NSNumber,
+           let parsed = MenuBarNoiseThreshold(rawValue: savedThreshold.uint64Value) {
+            self.menuBarNoiseThreshold = parsed
+        } else {
+            self.menuBarNoiseThreshold = .kb1
+        }
         self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
     }
 
@@ -38,14 +72,49 @@ final class AppStore: ObservableObject {
         localMonitor.startNettopIfNeeded()
         pollOnce()
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        let newTimer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.pollOnce()
             }
         }
+        RunLoop.main.add(newTimer, forMode: .common)
+        timer = newTimer
+    }
+
+    func refreshNow() {
+        pollOnce()
+    }
+
+    func setAppListHovering(_ hovering: Bool) {
+        isHoveringAppList = hovering
+        syncInteractionFreeze()
+    }
+
+    func handlePopoverWillOpen() {
+        unfreezeWorkItem?.cancel()
+        unfreezeWorkItem = nil
+        isHoveringAppList = false
+        isSortGraceFrozen = false
+        hoveredAppId = nil
+        expandedAppId = nil
+        lastActivelyInteracting = false
+        pendingForceReorderOnNextSnapshot = true
+        refreshAppOrder(force: true)
+        pollOnce()
+    }
+
+    func handlePopoverDidClose() {
+        unfreezeWorkItem?.cancel()
+        unfreezeWorkItem = nil
+        isHoveringAppList = false
+        isSortGraceFrozen = false
+        hoveredAppId = nil
+        lastActivelyInteracting = false
     }
 
     func stop() {
+        unfreezeWorkItem?.cancel()
+        unfreezeWorkItem = nil
         timer?.invalidate()
         timer = nil
         localMonitor.stopNettop()
@@ -53,30 +122,206 @@ final class AppStore: ObservableObject {
     }
 
     private func pollOnce() {
+        let client = self.daemonClient
+        let monitor = self.localMonitor
         workerQueue.async { [weak self] in
             guard let self else { return }
-            if let daemonSnap = self.daemonClient.getSnapshot() {
+            if let daemonSnap = client.getSnapshot() {
                 DispatchQueue.main.async {
                     if !self.isDaemonConnected {
-                        self.localMonitor.stopNettop()
+                        monitor.stopNettop()
                     }
                     self.isDaemonConnected = true
-                    self.snapshot = daemonSnap
+                    self.applySnapshot(daemonSnap)
                 }
             } else {
-                self.localMonitor.startNettopIfNeeded()
-                let fallbackSnap = self.localMonitor.sampleSnapshot()
+                monitor.startNettopIfNeeded()
+                let fallbackSnap = monitor.sampleSnapshot()
                 DispatchQueue.main.async {
                     self.isDaemonConnected = false
-                    self.snapshot = fallbackSnap
+                    self.applySnapshot(fallbackSnap)
                 }
             }
         }
     }
 
+    private var isActivelyInteractingWithList: Bool {
+        expandedAppId != nil
+            || isHoveringAppList
+            || hoveredAppId != nil
+            || !draftDlSlider.isEmpty
+            || !draftUlSlider.isEmpty
+    }
+
+    private func syncInteractionFreeze() {
+        let nowInteracting = isActivelyInteractingWithList
+        let wasInteracting = lastActivelyInteracting
+        lastActivelyInteracting = nowInteracting
+
+        if nowInteracting {
+            unfreezeWorkItem?.cancel()
+            unfreezeWorkItem = nil
+            isSortGraceFrozen = false
+            return
+        }
+
+        if wasInteracting {
+            isSortGraceFrozen = true
+            unfreezeWorkItem?.cancel()
+            let item = DispatchWorkItem { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.unfreezeWorkItem = nil
+                    self.isSortGraceFrozen = false
+                    if !self.isActivelyInteractingWithList {
+                        self.refreshAppOrder(force: true)
+                    }
+                }
+            }
+            unfreezeWorkItem = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: item)
+        }
+    }
+
+    private func applySnapshot(_ newSnapshot: DaemonSnapshot) {
+        self.snapshot = newSnapshot
+        recomputeDisplayRates(resetSmoothing: false)
+        let force = pendingForceReorderOnNextSnapshot
+        pendingForceReorderOnNextSnapshot = false
+        refreshAppOrder(force: force)
+    }
+
+    func displayRxBps(for app: AppTrafficEntry) -> UInt64 {
+        displayAppRates[app.appId]?.rx ?? app.rxBps
+    }
+
+    func displayTxBps(for app: AppTrafficEntry) -> UInt64 {
+        displayAppRates[app.appId]?.tx ?? app.txBps
+    }
+
+    private func recomputeDisplayRates(resetSmoothing: Bool) {
+        let threshold = menuBarNoiseThreshold.rawValue
+        let nextRx = filterRate(
+            raw: snapshot.globalRxBps,
+            smoothed: &smoothedMenuBarRx,
+            threshold: threshold,
+            reset: resetSmoothing
+        )
+        let nextTx = filterRate(
+            raw: snapshot.globalTxBps,
+            smoothed: &smoothedMenuBarTx,
+            threshold: threshold,
+            reset: resetSmoothing
+        )
+        if menuBarRxBps != nextRx {
+            menuBarRxBps = nextRx
+        }
+        if menuBarTxBps != nextTx {
+            menuBarTxBps = nextTx
+        }
+
+        var nextSmoothed: [String: (rx: Double, tx: Double)] = [:]
+        var nextAppRates: [String: DisplayRate] = [:]
+        nextSmoothed.reserveCapacity(snapshot.apps.count)
+        nextAppRates.reserveCapacity(snapshot.apps.count)
+
+        for app in snapshot.apps {
+            var state = smoothedAppRates[app.appId] ?? (rx: 0.0, tx: 0.0)
+            let appRx = filterRate(raw: app.rxBps, smoothed: &state.rx, threshold: threshold, reset: resetSmoothing)
+            let appTx = filterRate(raw: app.txBps, smoothed: &state.tx, threshold: threshold, reset: resetSmoothing)
+            nextSmoothed[app.appId] = state
+            nextAppRates[app.appId] = DisplayRate(rx: appRx, tx: appTx)
+        }
+
+        smoothedAppRates = nextSmoothed
+        if displayAppRates != nextAppRates {
+            displayAppRates = nextAppRates
+        }
+    }
+
+    private func filterRate(raw: UInt64, smoothed: inout Double, threshold: UInt64, reset: Bool) -> UInt64 {
+        if threshold == 0 {
+            smoothed = Double(raw)
+            return raw
+        }
+        if raw < threshold {
+            smoothed = 0
+            return 0
+        }
+        if reset || smoothed == 0 {
+            smoothed = Double(raw)
+        } else {
+            smoothed = 0.7 * Double(raw) + 0.3 * smoothed
+        }
+        return UInt64(smoothed.rounded())
+    }
+
+    private func sortAppsByMetrics(_ apps: [AppTrafficEntry]) -> [AppTrafficEntry] {
+        apps.sorted { lhs, rhs in
+            let lhsSpeed = displayRxBps(for: lhs) &+ displayTxBps(for: lhs)
+            let rhsSpeed = displayRxBps(for: rhs) &+ displayTxBps(for: rhs)
+            if lhsSpeed != rhsSpeed { return lhsSpeed > rhsSpeed }
+
+            let lhsHasRule = lhs.rule != nil
+            let rhsHasRule = rhs.rule != nil
+            if lhsHasRule != rhsHasRule { return lhsHasRule && !rhsHasRule }
+
+            let lhsSession = lhs.sessionRxBytes &+ lhs.sessionTxBytes
+            let rhsSession = rhs.sessionRxBytes &+ rhs.sessionTxBytes
+            if lhsSession != rhsSession { return lhsSession > rhsSession }
+
+            return lhs.name < rhs.name
+        }
+    }
+
+    private func refreshAppOrder(force: Bool) {
+        if snapshot.apps.isEmpty {
+            if !orderedAppIds.isEmpty {
+                orderedAppIds = []
+            }
+            return
+        }
+
+        let passiveDue = !isActivelyInteractingWithList
+            && !isSortGraceFrozen
+            && Date().timeIntervalSince(lastReorderTime) >= 2.0
+
+        if force || orderedAppIds.isEmpty || passiveDue {
+            let next = sortAppsByMetrics(snapshot.apps).map { $0.appId }
+            if orderedAppIds != next {
+                orderedAppIds = next
+            }
+            lastReorderTime = Date()
+            return
+        }
+
+        // Preserve current order while appending any newly appeared apps at the bottom.
+        let byId = Dictionary(uniqueKeysWithValues: snapshot.apps.map { ($0.appId, $0) })
+        var merged: [String] = []
+        merged.reserveCapacity(snapshot.apps.count)
+        var seen = Set<String>()
+        for id in orderedAppIds where byId[id] != nil {
+            merged.append(id)
+            seen.insert(id)
+        }
+        let newcomers = snapshot.apps.filter { !seen.contains($0.appId) }
+        if !newcomers.isEmpty {
+            for app in sortAppsByMetrics(newcomers) {
+                merged.append(app.appId)
+            }
+        }
+        if orderedAppIds != merged {
+            orderedAppIds = merged
+        }
+    }
+
     var filteredApps: [AppTrafficEntry] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return snapshot.apps.filter { app in
+        let byId = Dictionary(uniqueKeysWithValues: snapshot.apps.map { ($0.appId, $0) })
+        let ordered = orderedAppIds.compactMap { byId[$0] }
+        let source = ordered.isEmpty && !snapshot.apps.isEmpty ? sortAppsByMetrics(snapshot.apps) : ordered
+
+        return source.filter { app in
             let matchesTab: Bool
             switch selectedFilter {
             case .active:
@@ -98,12 +343,13 @@ final class AppStore: ObservableObject {
             return
         }
         let target = !snapshot.shaperEnabled
+        let client = self.daemonClient
         workerQueue.async { [weak self] in
             guard let self else { return }
-            _ = self.daemonClient.setEnabled(target)
-            if let snap = self.daemonClient.getSnapshot() {
+            _ = client.setEnabled(target)
+            if let snap = client.getSnapshot() {
                 DispatchQueue.main.async {
-                    self.snapshot = snap
+                    self.applySnapshot(snap)
                 }
             }
         }
@@ -115,17 +361,18 @@ final class AppStore: ObservableObject {
             onOpenSettings?()
             return
         }
+        let client = self.daemonClient
         workerQueue.async { [weak self] in
             guard let self else { return }
-            _ = self.daemonClient.setRule(
+            _ = client.setRule(
                 appId: appId,
                 downloadLimitBps: downloadLimitBps,
                 uploadLimitBps: uploadLimitBps,
                 blocked: blocked
             )
-            if let snap = self.daemonClient.getSnapshot() {
+            if let snap = client.getSnapshot() {
                 DispatchQueue.main.async {
-                    self.snapshot = snap
+                    self.applySnapshot(snap)
                 }
             }
         }
@@ -133,12 +380,13 @@ final class AppStore: ObservableObject {
 
     func resetAllLimits() {
         guard isDaemonConnected else { return }
+        let client = self.daemonClient
         workerQueue.async { [weak self] in
             guard let self else { return }
-            _ = self.daemonClient.resetAll()
-            if let snap = self.daemonClient.getSnapshot() {
+            _ = client.resetAll()
+            if let snap = client.getSnapshot() {
                 DispatchQueue.main.async {
-                    self.snapshot = snap
+                    self.applySnapshot(snap)
                 }
             }
         }

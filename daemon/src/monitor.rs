@@ -1,5 +1,6 @@
 use std::collections::{HashMap, VecDeque};
-use std::io::{BufRead, BufReader};
+use std::io::Read;
+use std::os::unix::io::{AsRawFd, FromRawFd};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -291,9 +292,17 @@ pub fn spawn_nettop_collector(
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         while running.load(Ordering::Relaxed) {
+            let Some((master_fd, slave_fd)) = ffi::open_pty() else {
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            };
+            let mut master_file = unsafe { std::fs::File::from_raw_fd(master_fd) };
+            let slave_stdio = unsafe { Stdio::from_raw_fd(slave_fd) };
+
             let Ok(mut child) = Command::new("/usr/bin/nettop")
                 .args(["-P", "-L", "0", "-s", "1", "-n", "-d", "-J", "bytes_in,bytes_out"])
-                .stdout(Stdio::piped())
+                .stdin(Stdio::null())
+                .stdout(slave_stdio)
                 .stderr(Stdio::null())
                 .spawn()
             else {
@@ -302,37 +311,72 @@ pub fn spawn_nettop_collector(
             };
             child_pid_out.store(child.id() as i32, Ordering::Relaxed);
 
-            if let Some(stdout) = child.stdout.take() {
-                let reader = BufReader::new(stdout);
-                let mut current_sample: HashMap<String, (AppIdentity, u64, u64, Vec<i32>)> =
-                    HashMap::new();
-                let mut last_flush = Instant::now();
-                let mut header_count: u64 = 0;
+            let master_raw_fd = master_file.as_raw_fd();
+            let mut buf: Vec<u8> = Vec::with_capacity(16384);
+            let mut tmp = [0u8; 8192];
+            let mut current_sample: HashMap<String, (AppIdentity, u64, u64, Vec<i32>)> =
+                HashMap::new();
+            let mut header_count: u64 = 0;
+            let mut has_pending_rows = false;
+            let mut last_commit = Instant::now();
 
-                for line_res in reader.lines() {
-                    if !running.load(Ordering::Relaxed) {
-                        break;
+            let commit_sample = |current_sample: &mut HashMap<String, (AppIdentity, u64, u64, Vec<i32>)>,
+                                 has_pending_rows: &mut bool,
+                                 last_commit: &mut Instant,
+                                 header_count: u64| {
+                let now = Instant::now();
+                let dt = now.duration_since(*last_commit).as_secs_f64();
+                *last_commit = now;
+                let batch = std::mem::take(current_sample);
+                *has_pending_rows = false;
+                // Sample 1 (between header 1 and header 2) is cumulative since boot;
+                // discard its byte counters and only apply delta samples (header_count >= 2).
+                if header_count >= 2 {
+                    if let Ok(mut guard) = monitor.lock() {
+                        guard.apply_nettop_sample(batch, dt);
                     }
-                    let Ok(line) = line_res else {
-                        break;
-                    };
+                }
+            };
+
+            while running.load(Ordering::Relaxed) {
+                let timeout_ms = if has_pending_rows { 50 } else { 200 };
+                match ffi::poll_read(master_raw_fd, timeout_ms) {
+                    0 => {
+                        if has_pending_rows {
+                            commit_sample(
+                                &mut current_sample,
+                                &mut has_pending_rows,
+                                &mut last_commit,
+                                header_count,
+                            );
+                        }
+                        continue;
+                    }
+                    rc if rc < 0 => break,
+                    _ => {}
+                }
+
+                let n = match master_file.read(&mut tmp) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                };
+                buf.extend_from_slice(&tmp[..n]);
+
+                while let Some(nl_pos) = buf.iter().position(|&b| b == b'\n') {
+                    let line_bytes: Vec<u8> = buf.drain(..=nl_pos).collect();
+                    let line = String::from_utf8_lossy(&line_bytes);
                     let trimmed = line.trim();
                     if trimmed.is_empty() {
                         continue;
                     }
                     if trimmed.starts_with(',') {
-                        if header_count >= 1 {
-                            let now = Instant::now();
-                            let dt = now.duration_since(last_flush).as_secs_f64();
-                            last_flush = now;
-                            let batch = std::mem::take(&mut current_sample);
-                            // Sample 1 (between header 1 and header 2) is cumulative since boot;
-                            // discard its byte counters and only apply delta samples (header_count >= 2).
-                            if header_count >= 2 {
-                                if let Ok(mut guard) = monitor.lock() {
-                                    guard.apply_nettop_sample(batch, dt);
-                                }
-                            }
+                        if has_pending_rows {
+                            commit_sample(
+                                &mut current_sample,
+                                &mut has_pending_rows,
+                                &mut last_commit,
+                                header_count,
+                            );
                         }
                         header_count += 1;
                         continue;
@@ -360,6 +404,7 @@ pub fn spawn_nettop_collector(
                         if !entry.3.contains(&pid) {
                             entry.3.push(pid);
                         }
+                        has_pending_rows = true;
                     }
                 }
             }

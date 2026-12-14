@@ -111,12 +111,14 @@ struct AppRowView: View {
                 }
 
                 if app.isBlocked {
-                    Text("0 B/s")
+                    Text(SpeedFormatter.formatDisplayRate(0, unit: speedUnit, threshold: store.menuBarNoiseThreshold))
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
                         .monospacedDigit()
                         .foregroundColor(Theme.onSurfaceVariant)
                 } else {
-                    Text("↓ \(SpeedFormatter.formatRate(app.rxBps, unit: speedUnit)) · ↑ \(SpeedFormatter.formatRate(app.txBps, unit: speedUnit))")
+                    let appRx = store.displayRxBps(for: app)
+                    let appTx = store.displayTxBps(for: app)
+                    Text("↓ \(SpeedFormatter.formatDisplayRate(appRx, unit: speedUnit, threshold: store.menuBarNoiseThreshold)) · ↑ \(SpeedFormatter.formatDisplayRate(appTx, unit: speedUnit, threshold: store.menuBarNoiseThreshold))")
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
                         .monospacedDigit()
                         .foregroundColor(Theme.onSurfaceVariant)

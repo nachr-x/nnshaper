@@ -28,6 +28,11 @@ struct SpeedPoint: Codable, Equatable {
     }
 }
 
+struct DisplayRate: Equatable {
+    let rx: UInt64
+    let tx: UInt64
+}
+
 struct AppTrafficEntry: Codable, Identifiable, Equatable {
     let appId: String
     let name: String
@@ -125,6 +130,24 @@ enum SpeedUnit: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum MenuBarNoiseThreshold: UInt64, CaseIterable, Identifiable {
+    case off = 0
+    case kb1 = 1024
+    case kb5 = 5120
+    case kb10 = 10240
+
+    var id: UInt64 { rawValue }
+
+    var label: String {
+        switch self {
+        case .off: return "Off"
+        case .kb1: return "1 KB/s"
+        case .kb5: return "5 KB/s"
+        case .kb10: return "10 KB/s"
+        }
+    }
+}
+
 enum AppFilterTab: String, CaseIterable, Identifiable {
     case active = "Active"
     case limited = "Limited"
@@ -165,6 +188,17 @@ enum SpeedFormatter {
                 return String(format: "%.2f Gbps", bits / 1_000_000_000.0)
             }
         }
+    }
+
+    static func formatDisplayRate(
+        _ bytesPerSec: UInt64,
+        unit: SpeedUnit = .bytesPerSec,
+        threshold: MenuBarNoiseThreshold = .kb1
+    ) -> String {
+        if bytesPerSec == 0 && threshold != .off {
+            return unit == .bytesPerSec ? "0 KB/s" : "0 Kbps"
+        }
+        return formatRate(bytesPerSec, unit: unit)
     }
 
     static func formatBytes(_ bytes: UInt64) -> String {

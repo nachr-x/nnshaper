@@ -104,6 +104,26 @@ struct SettingsWindowView: View {
 
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
+                        Text("Idle Noise Filter")
+                            .font(.system(size: 13))
+                        Text("Suppress background chatter below threshold in menu bar & app list")
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Picker("", selection: $store.menuBarNoiseThreshold) {
+                        ForEach(MenuBarNoiseThreshold.allCases) { threshold in
+                            Text(threshold.label).tag(threshold)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 215)
+                }
+
+                Divider()
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text("Launch at Login")
                             .font(.system(size: 13))
                         Text("Automatically start menu bar monitor on sign in")
@@ -151,6 +171,6 @@ struct SettingsWindowView: View {
             )
         }
         .padding(18)
-        .frame(width: 460)
+        .frame(width: 490)
     }
 }

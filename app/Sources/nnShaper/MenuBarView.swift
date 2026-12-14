@@ -49,15 +49,15 @@ struct MenuBarView: View {
                 .frame(width: 14, height: 14)
 
             VStack(alignment: .trailing, spacing: 0) {
-                Text("↑ \(SpeedFormatter.formatRate(store.snapshot.globalTxBps, unit: store.speedUnit))")
+                Text("↑ \(SpeedFormatter.formatDisplayRate(store.menuBarTxBps, unit: store.speedUnit, threshold: store.menuBarNoiseThreshold))")
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                     .monospacedDigit()
-                    .foregroundColor(Theme.menuUpload)
+                    .foregroundColor(Theme.menuUpload.opacity(store.menuBarTxBps == 0 ? 0.65 : 1.0))
                     .lineLimit(1)
-                Text("↓ \(SpeedFormatter.formatRate(store.snapshot.globalRxBps, unit: store.speedUnit))")
+                Text("↓ \(SpeedFormatter.formatDisplayRate(store.menuBarRxBps, unit: store.speedUnit, threshold: store.menuBarNoiseThreshold))")
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                     .monospacedDigit()
-                    .foregroundColor(Theme.menuDownload)
+                    .foregroundColor(Theme.menuDownload.opacity(store.menuBarRxBps == 0 ? 0.65 : 1.0))
                     .lineLimit(1)
             }
             .frame(minWidth: 64, alignment: .trailing)

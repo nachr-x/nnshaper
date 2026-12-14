@@ -143,7 +143,7 @@ struct PopoverView: View {
                             .font(.system(size: 11, weight: .medium))
                             .foregroundColor(Theme.onSurfaceVariant)
                     }
-                    Text("↓ \(SpeedFormatter.formatRate(store.snapshot.globalRxBps, unit: store.speedUnit))")
+                    Text("↓ \(SpeedFormatter.formatDisplayRate(store.menuBarRxBps, unit: store.speedUnit, threshold: store.menuBarNoiseThreshold))")
                         .font(.system(size: 19, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
                         .foregroundColor(Theme.electricBlue)
@@ -158,7 +158,7 @@ struct PopoverView: View {
                             .font(.system(size: 11, weight: .medium))
                             .foregroundColor(Theme.onSurfaceVariant)
                     }
-                    Text("↑ \(SpeedFormatter.formatRate(store.snapshot.globalTxBps, unit: store.speedUnit))")
+                    Text("↑ \(SpeedFormatter.formatDisplayRate(store.menuBarTxBps, unit: store.speedUnit, threshold: store.menuBarNoiseThreshold))")
                         .font(.system(size: 19, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
                         .foregroundColor(Theme.emeraldGreen)
@@ -271,6 +271,9 @@ struct PopoverView: View {
                     .padding(.bottom, 10)
                 }
                 .frame(maxHeight: 330)
+                .onHover { hovering in
+                    store.setAppListHovering(hovering)
+                }
             }
         }
     }
