@@ -44,25 +44,37 @@ struct MenuBarView: View {
     @ObservedObject var store: AppStore
 
     var body: some View {
-        HStack(spacing: 4) {
-            DualArrowMark(upColor: Theme.menuUpload, downColor: Theme.menuDownload)
-                .frame(width: 14, height: 14)
+        HStack(spacing: 2.5) {
+            VStack(spacing: 0) {
+                arrowIcon("arrow.up", isIdle: store.menuBarTxBps == 0)
+                arrowIcon("arrow.down", isIdle: store.menuBarRxBps == 0)
+            }
 
             VStack(alignment: .trailing, spacing: 0) {
-                Text("↑ \(SpeedFormatter.formatDisplayRate(store.menuBarTxBps, unit: store.speedUnit, threshold: store.menuBarNoiseThreshold))")
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundColor(Theme.menuUpload.opacity(store.menuBarTxBps == 0 ? 0.65 : 1.0))
-                    .lineLimit(1)
-                Text("↓ \(SpeedFormatter.formatDisplayRate(store.menuBarRxBps, unit: store.speedUnit, threshold: store.menuBarNoiseThreshold))")
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundColor(Theme.menuDownload.opacity(store.menuBarRxBps == 0 ? 0.65 : 1.0))
-                    .lineLimit(1)
+                rateText(store.menuBarTxBps)
+                rateText(store.menuBarRxBps)
             }
-            .frame(minWidth: 64, alignment: .trailing)
         }
-        .padding(.horizontal, 5)
+        .padding(.horizontal, 4)
         .frame(height: 22)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func arrowIcon(_ symbol: String, isIdle: Bool) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 7, weight: .semibold))
+            .foregroundColor(Color.primary.opacity(isIdle ? 0.45 : 0.65))
+            .frame(width: 7, height: 10, alignment: .center)
+    }
+
+    private func rateText(_ rate: UInt64) -> some View {
+        let isIdle = (rate == 0)
+        return Text(SpeedFormatter.formatMenuBarRate(rate, unit: store.speedUnit, threshold: store.menuBarNoiseThreshold))
+            .font(.system(size: 9.5, weight: .medium))
+            .monospacedDigit()
+            .foregroundColor(Color.primary.opacity(isIdle ? 0.72 : 1.0))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(minWidth: 50, minHeight: 10, maxHeight: 10, alignment: .trailing)
     }
 }

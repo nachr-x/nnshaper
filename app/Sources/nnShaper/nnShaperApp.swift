@@ -72,7 +72,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard let button = item.button else { return }
 
         let hosting = NSHostingView(rootView: MenuBarView(store: store))
+        hosting.sizingOptions = [.intrinsicContentSize]
         hosting.translatesAutoresizingMaskIntoConstraints = false
+        hosting.setContentHuggingPriority(.required, for: .horizontal)
+        hosting.setContentCompressionResistancePriority(.required, for: .horizontal)
         button.addSubview(hosting)
 
         NSLayoutConstraint.activate([
@@ -80,7 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             hosting.trailingAnchor.constraint(equalTo: button.trailingAnchor),
             hosting.topAnchor.constraint(equalTo: button.topAnchor),
             hosting.bottomAnchor.constraint(equalTo: button.bottomAnchor),
-            hosting.widthAnchor.constraint(greaterThanOrEqualToConstant: 86),
+            hosting.widthAnchor.constraint(greaterThanOrEqualToConstant: 68),
             hosting.heightAnchor.constraint(equalToConstant: 22),
         ])
 

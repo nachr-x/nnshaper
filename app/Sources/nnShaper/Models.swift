@@ -201,6 +201,61 @@ enum SpeedFormatter {
         return formatRate(bytesPerSec, unit: unit)
     }
 
+    static func formatMenuBarRate(
+        _ bytesPerSec: UInt64,
+        unit: SpeedUnit = .bytesPerSec,
+        threshold: MenuBarNoiseThreshold = .kb1
+    ) -> String {
+        switch unit {
+        case .bytesPerSec:
+            if bytesPerSec == 0 {
+                return threshold != .off ? "0 KB/s" : "0 B/s"
+            }
+            return formatCompactMenuBarValue(
+                Double(bytesPerSec),
+                kiloBase: 1024.0,
+                units: ("B/s", "KB/s", "MB/s", "GB/s")
+            )
+        case .bitsPerSec:
+            if bytesPerSec == 0 {
+                return threshold != .off ? "0 Kbps" : "0 bps"
+            }
+            return formatCompactMenuBarValue(
+                Double(bytesPerSec) * 8.0,
+                kiloBase: 1_000.0,
+                units: ("bps", "Kbps", "Mbps", "Gbps")
+            )
+        }
+    }
+
+    private static func formatCompactMenuBarValue(
+        _ val: Double,
+        kiloBase: Double,
+        units: (base: String, kilo: String, mega: String, giga: String)
+    ) -> String {
+        if val < 999.5 {
+            return String(format: "%.0f %@", val, units.base)
+        }
+        let kb = val / kiloBase
+        if kb < 999.5 {
+            return String(format: "%.0f %@", max(1.0, kb), units.kilo)
+        }
+        let mb = kb / kiloBase
+        if mb < 99.95 {
+            return String(format: "%.1f %@", mb, units.mega)
+        } else if mb < 999.5 {
+            return String(format: "%.0f %@", mb, units.mega)
+        }
+        let gb = mb / kiloBase
+        if gb < 9.995 {
+            return String(format: "%.2f %@", gb, units.giga)
+        } else if gb < 99.95 {
+            return String(format: "%.1f %@", gb, units.giga)
+        } else {
+            return String(format: "%.0f %@", gb, units.giga)
+        }
+    }
+
     static func formatBytes(_ bytes: UInt64) -> String {
         let val = Double(bytes)
         if val < 1024 {
