@@ -6,6 +6,18 @@ struct PopoverView: View {
     var onOpenSettings: () -> Void
     var onQuit: () -> Void
 
+    @MainActor
+    private static let bundledAppIcon: NSImage? = {
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let image = NSImage(contentsOf: url) {
+            return image
+        }
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            return NSApp.applicationIconImage
+        }
+        return nil
+    }()
+
     var body: some View {
         VStack(spacing: 0) {
             // 1. Header Bar
@@ -37,19 +49,28 @@ struct PopoverView: View {
     }
 
     private var headerBar: some View {
-        HStack(spacing: 10) {
-            // Dual-arrow valve icon
-            ZStack {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Theme.surfaceContainerHigh)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .stroke(Theme.outlineVariant.opacity(0.6), lineWidth: 1)
-                    )
-                DualArrowMark(upColor: Theme.emeraldGreen, downColor: Theme.electricBlue, showDivider: true)
-                    .frame(width: 16, height: 16)
+        HStack(spacing: 8) {
+            // App Icon (fallback to DualArrowMark when running outside .app bundle)
+            if let appIcon = Self.bundledAppIcon {
+                Image(nsImage: appIcon)
+                    .resizable()
+                    .interpolation(.high)
+                    .antialiased(true)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 34, height: 34)
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Theme.surfaceContainerHigh)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .stroke(Theme.outlineVariant.opacity(0.6), lineWidth: 1)
+                        )
+                    DualArrowMark(upColor: Theme.emeraldGreen, downColor: Theme.electricBlue, showDivider: true)
+                        .frame(width: 16, height: 16)
+                }
+                .frame(width: 28, height: 28)
             }
-            .frame(width: 28, height: 28)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
