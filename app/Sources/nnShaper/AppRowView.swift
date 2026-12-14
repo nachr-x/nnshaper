@@ -17,7 +17,7 @@ struct AppRowView: View {
     private var dlSliderBinding: Binding<Double> {
         Binding(
             get: {
-                store.draftDlSlider[app.appId] ?? ThrottleScale.sliderFromBps(app.rule?.downloadLimitBps)
+                store.draftDlSlider[app.appId] ?? ThrottleScale.sliderFromBps(app.rule?.downloadLimitBps, unit: speedUnit)
             },
             set: { newVal in
                 store.draftDlSlider[app.appId] = newVal
@@ -28,7 +28,7 @@ struct AppRowView: View {
     private var ulSliderBinding: Binding<Double> {
         Binding(
             get: {
-                store.draftUlSlider[app.appId] ?? ThrottleScale.sliderFromBps(app.rule?.uploadLimitBps)
+                store.draftUlSlider[app.appId] ?? ThrottleScale.sliderFromBps(app.rule?.uploadLimitBps, unit: speedUnit)
             },
             set: { newVal in
                 store.draftUlSlider[app.appId] = newVal
@@ -42,8 +42,8 @@ struct AppRowView: View {
 
             if isExpanded {
                 VStack(alignment: .leading, spacing: 12) {
-                    downloadLimitSection
-                    uploadLimitSection
+                    limitSection(direction: .download)
+                    limitSection(direction: .upload)
                     blockActionSection
                 }
                 .padding(.horizontal, 12)
@@ -155,8 +155,11 @@ struct AppRowView: View {
                 if !isExpanded {
                     onToggleExpand()
                 } else {
-                    store.draftDlSlider.removeValue(forKey: app.appId)
-                    onApplyRule(250 * 1024, app.rule?.uploadLimitBps, false)
+                    store.toggleLimitEditor(
+                        appId: app.appId,
+                        direction: .download,
+                        currentBps: app.rule?.downloadLimitBps
+                    )
                 }
             } label: {
                 Image(systemName: "speedometer")
@@ -185,92 +188,209 @@ struct AppRowView: View {
     }
 
     @ViewBuilder
-    private var downloadLimitSection: some View {
-        let currentDraft = store.draftDlSlider[app.appId]
-        let previewDl: UInt64? = currentDraft.map { ThrottleScale.bpsFromSlider($0) } ?? app.rule?.downloadLimitBps
-        let sliderVal = currentDraft ?? ThrottleScale.sliderFromBps(app.rule?.downloadLimitBps)
+    private func limitSection(direction: LimitDirection) -> some View {
+        let isDownload = (direction == .download)
+        let title = isDownload ? "Download Limit" : "Upload Limit"
+        let savedLimit = isDownload ? app.rule?.downloadLimitBps : app.rule?.uploadLimitBps
+        let currentDraft = isDownload ? store.draftDlSlider[app.appId] : store.draftUlSlider[app.appId]
+        let previewLimit: UInt64? = currentDraft.map { ThrottleScale.bpsFromSlider($0, unit: speedUnit) } ?? savedLimit
+        let sliderVal = currentDraft ?? ThrottleScale.sliderFromBps(savedLimit, unit: speedUnit)
+        let sliderBinding = isDownload ? dlSliderBinding : ulSliderBinding
+        let defaultAccent = isDownload ? Theme.electricBlue : Theme.emeraldGreen
+        let isEditorOpen = store.activeLimitEditor == LimitEditorTarget(appId: app.appId, direction: direction)
 
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Download Limit")
+            HStack(spacing: 6) {
+                Text(title)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(Theme.onSurfaceVariant)
+
                 Spacer()
-                Text(previewDl.map { SpeedFormatter.formatRate($0, unit: speedUnit) } ?? "Unlimited (∞)")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundColor(previewDl == nil ? Theme.electricBlue : Theme.amberThrottle)
-            }
 
-            Slider(value: dlSliderBinding, in: 0...1) { editing in
-                if !editing {
-                    let val = store.draftDlSlider.removeValue(forKey: app.appId) ?? sliderVal
-                    let targetBps = ThrottleScale.bpsFromSlider(val)
-                    onApplyRule(targetBps, app.rule?.uploadLimitBps, false)
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        store.toggleLimitEditor(appId: app.appId, direction: direction, currentBps: savedLimit)
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(previewLimit.map { SpeedFormatter.formatRate($0, unit: speedUnit) } ?? "Unlimited (∞)")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .monospacedDigit()
+                        Image(systemName: isEditorOpen ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 8.5, weight: .bold))
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        isEditorOpen
+                            ? Theme.surfaceContainerHighest
+                            : (previewLimit == nil ? Theme.surfaceContainerHigh : Theme.throttledContainer)
+                    )
+                    .foregroundColor(
+                        previewLimit == nil
+                            ? defaultAccent
+                            : (isEditorOpen ? Theme.amberThrottle : Theme.onThrottledContainer)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .stroke(
+                                isEditorOpen
+                                    ? Theme.amberThrottle.opacity(0.65)
+                                    : (previewLimit == nil ? Theme.outlineVariant.opacity(0.55) : Theme.amberThrottle.opacity(0.35)),
+                                lineWidth: 1
+                            )
+                    )
                 }
-            }
-            .tint(previewDl == nil ? Theme.electricBlue : Theme.amberThrottle)
+                .buttonStyle(.plain)
+                .help("Click to enter custom \(title.lowercased())")
 
-            HStack(spacing: 6) {
-                ForEach(ThrottleScale.presets) { preset in
-                    presetChip(preset)
-                }
-            }
-        }
-    }
-
-    private func presetChip(_ preset: ThrottleScale.Preset) -> some View {
-        let isMatch = app.rule?.downloadLimitBps == preset.bytesPerSec && !app.isBlocked
-        return Button {
-            store.draftDlSlider.removeValue(forKey: app.appId)
-            onApplyRule(preset.bytesPerSec, app.rule?.uploadLimitBps, false)
-        } label: {
-            Text(preset.label)
-                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                .monospacedDigit()
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 4)
-                .background(isMatch ? Theme.throttledContainer : Theme.surfaceContainerHigh)
-                .foregroundColor(isMatch ? Theme.onThrottledContainer : Theme.onSurfaceVariant)
-                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .stroke(
-                            isMatch ? Theme.amberThrottle.opacity(0.45) : Theme.outlineVariant.opacity(0.5),
-                            lineWidth: 1
+                Button {
+                    if isDownload {
+                        store.draftDlSlider.removeValue(forKey: app.appId)
+                        onApplyRule(nil, app.rule?.uploadLimitBps, false)
+                    } else {
+                        store.draftUlSlider.removeValue(forKey: app.appId)
+                        onApplyRule(app.rule?.downloadLimitBps, nil, false)
+                    }
+                    if isEditorOpen {
+                        store.closeLimitEditor()
+                    }
+                } label: {
+                    Text("∞")
+                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                        .frame(width: 22, height: 21)
+                        .background(savedLimit != nil ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh.opacity(0.6))
+                        .foregroundColor(savedLimit != nil ? defaultAccent : Theme.onSurfaceVariant.opacity(0.45))
+                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .stroke(Theme.outlineVariant.opacity(savedLimit != nil ? 0.65 : 0.35), lineWidth: 1)
                         )
-                )
+                }
+                .buttonStyle(.plain)
+                .disabled(savedLimit == nil && currentDraft == nil)
+                .help("Clear \(title.lowercased()) (Unlimited)")
+            }
+
+            Slider(value: sliderBinding, in: 0...1) { editing in
+                if !editing {
+                    let val: Double
+                    if isDownload {
+                        val = store.draftDlSlider.removeValue(forKey: app.appId) ?? sliderVal
+                    } else {
+                        val = store.draftUlSlider.removeValue(forKey: app.appId) ?? sliderVal
+                    }
+                    let targetBps = ThrottleScale.bpsFromSlider(val, unit: speedUnit)
+                    if isDownload {
+                        onApplyRule(targetBps, app.rule?.uploadLimitBps, false)
+                    } else {
+                        onApplyRule(app.rule?.downloadLimitBps, targetBps, false)
+                    }
+                }
+            }
+            .tint(previewLimit == nil ? defaultAccent : Theme.amberThrottle)
+
+            if isEditorOpen {
+                customLimitEditor(direction: direction)
+            }
         }
-        .buttonStyle(.plain)
     }
 
     @ViewBuilder
-    private var uploadLimitSection: some View {
-        let currentDraft = store.draftUlSlider[app.appId]
-        let previewUl: UInt64? = currentDraft.map { ThrottleScale.bpsFromSlider($0) } ?? app.rule?.uploadLimitBps
-        let sliderVal = currentDraft ?? ThrottleScale.sliderFromBps(app.rule?.uploadLimitBps)
+    private func customLimitEditor(direction: LimitDirection) -> some View {
+        let isDownload = (direction == .download)
+        let parsedCustom = ThrottleScale.parseCustomInput(
+            store.customLimitInput,
+            inputUnit: store.customLimitUnit,
+            speedUnit: speedUnit
+        )
 
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Upload Limit")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(Theme.onSurfaceVariant)
-                Spacer()
-                Text(previewUl.map { SpeedFormatter.formatRate($0, unit: speedUnit) } ?? "Unlimited (∞)")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundColor(previewUl == nil ? Theme.emeraldGreen : Theme.amberThrottle)
-            }
+        HStack(spacing: 5) {
+            TextField("Custom", text: $store.customLimitInput)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundColor(Theme.onSurface)
+                .padding(.horizontal, 7)
+                .frame(height: 24)
+                .background(Theme.surfaceLowest)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .stroke(Theme.outlineVariant.opacity(0.55), lineWidth: 1)
+                )
+                .onSubmit {
+                    if let bps = parsedCustom {
+                        applyCustomLimit(bps: bps, isDownload: isDownload)
+                    }
+                }
 
-            Slider(value: ulSliderBinding, in: 0...1) { editing in
-                if !editing {
-                    let val = store.draftUlSlider.removeValue(forKey: app.appId) ?? sliderVal
-                    let targetBps = ThrottleScale.bpsFromSlider(val)
-                    onApplyRule(app.rule?.downloadLimitBps, targetBps, false)
+            HStack(spacing: 2) {
+                ForEach(CustomInputUnit.allCases) { inputUnit in
+                    let selected = (store.customLimitUnit == inputUnit)
+                    Button {
+                        store.customLimitUnit = inputUnit
+                    } label: {
+                        Text(inputUnit.label(for: speedUnit))
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3.5)
+                            .background(selected ? Theme.surfaceContainerHighest : Color.clear)
+                            .foregroundColor(selected ? Theme.onSurface : Theme.onSurfaceVariant)
+                            .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
                 }
             }
-            .tint(Theme.emeraldGreen)
+            .padding(2)
+            .background(Theme.surfaceLowest)
+            .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .stroke(Theme.outlineVariant.opacity(0.5), lineWidth: 1)
+            )
+
+            Button {
+                if let bps = parsedCustom {
+                    applyCustomLimit(bps: bps, isDownload: isDownload)
+                }
+            } label: {
+                Text("Set")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .padding(.horizontal, 9)
+                    .frame(height: 24)
+                    .background(parsedCustom != nil ? Theme.throttledContainer : Theme.surfaceContainerHigh)
+                    .foregroundColor(parsedCustom != nil ? Theme.onThrottledContainer : Theme.onSurfaceVariant.opacity(0.45))
+                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .stroke(
+                                parsedCustom != nil ? Theme.amberThrottle.opacity(0.45) : Theme.outlineVariant.opacity(0.4),
+                                lineWidth: 1
+                            )
+                    )
+            }
+            .buttonStyle(.plain)
+            .disabled(parsedCustom == nil)
         }
+        .padding(7)
+        .background(Theme.surfaceContainer.opacity(0.8))
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .stroke(Theme.outlineVariant.opacity(0.45), lineWidth: 1)
+        )
+    }
+
+    private func applyCustomLimit(bps: UInt64, isDownload: Bool) {
+        if isDownload {
+            store.draftDlSlider.removeValue(forKey: app.appId)
+            onApplyRule(bps, app.rule?.uploadLimitBps, false)
+        } else {
+            store.draftUlSlider.removeValue(forKey: app.appId)
+            onApplyRule(app.rule?.downloadLimitBps, bps, false)
+        }
+        store.closeLimitEditor()
     }
 
     private var blockActionSection: some View {

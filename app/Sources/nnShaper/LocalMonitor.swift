@@ -160,10 +160,11 @@ final class LocalMonitor: @unchecked Sendable {
         }
 
         let slaveHandle = FileHandle(fileDescriptor: slaveFd, closeOnDealloc: true)
+        let stdinPipe = Pipe()
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/nettop")
         proc.arguments = ["-P", "-L", "0", "-s", "1", "-n", "-d", "-J", "bytes_in,bytes_out"]
-        proc.standardInput = FileHandle.nullDevice
+        proc.standardInput = stdinPipe
         proc.standardOutput = slaveHandle
         proc.standardError = FileHandle.nullDevice
 
@@ -171,6 +172,7 @@ final class LocalMonitor: @unchecked Sendable {
             try proc.run()
         } catch {
             try? slaveHandle.close()
+            try? stdinPipe.fileHandleForWriting.close()
             return
         }
         try? slaveHandle.close()
@@ -262,6 +264,7 @@ final class LocalMonitor: @unchecked Sendable {
             }
         }
 
+        try? stdinPipe.fileHandleForWriting.close()
         proc.terminate()
         proc.waitUntilExit()
     }

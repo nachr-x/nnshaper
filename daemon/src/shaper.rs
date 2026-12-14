@@ -33,6 +33,13 @@ pub struct ShaperEngine {
 impl ShaperEngine {
     pub fn new(no_pf: bool) -> Self {
         let available = !no_pf && ffi::is_root();
+        if available {
+            let _ = Command::new("/sbin/pfctl")
+                .args(["-a", PF_ANCHOR, "-F", "all"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
         Self {
             enabled: true,
             available,
@@ -112,7 +119,9 @@ impl ShaperEngine {
         }
 
         if !self.enabled || self.rules.is_empty() {
-            self.clear_pf_anchor();
+            self.clear_pf_anchor(false);
+            self.prune_unused_pipes(&HashMap::new());
+            self.release_pf_token();
             return;
         }
 
@@ -154,11 +163,11 @@ impl ShaperEngine {
             }
         }
 
-        // Render and apply pf ruleset if changed
+        // Render and apply pf ruleset if changed before deleting any unused pipes
         let ruleset = render_pf_ruleset(&ports_cache, &self.rules, &pipe_map);
         if ruleset != self.last_ruleset {
             if ruleset.is_empty() {
-                self.clear_pf_anchor();
+                self.clear_pf_anchor(false);
             } else {
                 self.ensure_pf_enabled();
                 if load_pf_anchor(&ruleset) {
@@ -166,39 +175,95 @@ impl ShaperEngine {
                 }
             }
         }
+
+        self.prune_unused_pipes(&desired_pipes);
     }
 
     fn ensure_pf_enabled(&mut self) {
         if self.pf_token.is_some() {
             return;
         }
-        if let Ok(out) = Command::new("/sbin/pfctl").arg("-E").output() {
-            let combined = format!(
-                "{}\n{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            );
-            for line in combined.lines() {
-                if line.contains("Token") {
-                    if let Some(tok) = line.split_whitespace().last() {
-                        if !tok.is_empty() {
-                            self.pf_token = Some(tok.to_string());
-                            break;
+        match Command::new("/sbin/pfctl").arg("-E").output() {
+            Ok(out) => {
+                let combined = format!(
+                    "{}\n{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                for line in combined.lines() {
+                    if line.contains("Token") {
+                        if let Some(tok) = line.split_whitespace().last() {
+                            if !tok.is_empty() {
+                                self.pf_token = Some(tok.to_string());
+                                break;
+                            }
                         }
                     }
+                }
+                if !out.status.success() {
+                    eprintln!(
+                        "pfctl -E exited with {}: {}",
+                        out.status,
+                        combined.trim()
+                    );
+                }
+            }
+            Err(err) => {
+                eprintln!("failed to run pfctl -E: {err}");
+            }
+        }
+    }
+
+    fn clear_pf_anchor(&mut self, force: bool) {
+        if force || !self.last_ruleset.is_empty() || !self.active_pipe_kbits.is_empty() {
+            match Command::new("/sbin/pfctl")
+                .args(["-a", PF_ANCHOR, "-F", "all"])
+                .output()
+            {
+                Ok(out) if out.status.success() => {
+                    self.last_ruleset.clear();
+                }
+                Ok(out) => {
+                    let stderr = String::from_utf8_lossy(&out.stderr);
+                    eprintln!(
+                        "pfctl -a {PF_ANCHOR} -F all failed ({}): {}",
+                        out.status,
+                        stderr.trim()
+                    );
+                }
+                Err(err) => {
+                    eprintln!("failed to run pfctl -a {PF_ANCHOR} -F all: {err}");
                 }
             }
         }
     }
 
-    fn clear_pf_anchor(&mut self) {
-        if !self.last_ruleset.is_empty() {
-            let _ = Command::new("/sbin/pfctl")
-                .args(["-a", PF_ANCHOR, "-F", "all"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-            self.last_ruleset.clear();
+    fn prune_unused_pipes(&mut self, desired_pipes: &HashMap<u32, u64>) {
+        let stale: Vec<u32> = self
+            .active_pipe_kbits
+            .keys()
+            .copied()
+            .filter(|id| !desired_pipes.contains_key(id))
+            .collect();
+        for pipe_id in stale {
+            if delete_dnctl_pipe(pipe_id) {
+                self.active_pipe_kbits.remove(&pipe_id);
+            }
+        }
+    }
+
+    fn release_pf_token(&mut self) {
+        if let Some(token) = self.pf_token.take() {
+            match Command::new("/sbin/pfctl").args(["-X", &token]).output() {
+                Ok(out) if !out.status.success() => {
+                    let stderr = String::from_utf8_lossy(&out.stderr);
+                    eprintln!("pfctl -X {token} failed ({}): {}", out.status, stderr.trim());
+                }
+                Err(err) => {
+                    eprintln!("failed to run pfctl -X {token}: {err}");
+                }
+                _ => {}
+            }
         }
     }
 
@@ -206,30 +271,9 @@ impl ShaperEngine {
         if !self.available {
             return;
         }
-        let _ = Command::new("/sbin/pfctl")
-            .args(["-a", PF_ANCHOR, "-F", "all"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        self.last_ruleset.clear();
-
-        let pipe_ids: Vec<u32> = self.active_pipe_kbits.keys().copied().collect();
-        for pipe_id in pipe_ids {
-            let _ = Command::new("/usr/sbin/dnctl")
-                .args(["pipe", &pipe_id.to_string(), "delete"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        }
-        self.active_pipe_kbits.clear();
-
-        if let Some(token) = self.pf_token.take() {
-            let _ = Command::new("/sbin/pfctl")
-                .args(["-X", &token])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        }
+        self.clear_pf_anchor(true);
+        self.prune_unused_pipes(&HashMap::new());
+        self.release_pf_token();
     }
 }
 
@@ -320,7 +364,7 @@ pub fn render_pf_ruleset(
 }
 
 fn configure_dnctl_pipe(pipe_id: u32, kbit: u64) -> bool {
-    Command::new("/usr/sbin/dnctl")
+    match Command::new("/usr/sbin/dnctl")
         .args([
             "pipe",
             &pipe_id.to_string(),
@@ -328,28 +372,82 @@ fn configure_dnctl_pipe(pipe_id: u32, kbit: u64) -> bool {
             "bw",
             &format!("{kbit}Kbit/s"),
         ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+        .output()
+    {
+        Ok(out) if out.status.success() => true,
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            eprintln!(
+                "dnctl pipe {pipe_id} config bw {kbit}Kbit/s failed ({}): {}",
+                out.status,
+                stderr.trim()
+            );
+            false
+        }
+        Err(err) => {
+            eprintln!("failed to run dnctl pipe {pipe_id} config: {err}");
+            false
+        }
+    }
+}
+
+fn delete_dnctl_pipe(pipe_id: u32) -> bool {
+    match Command::new("/usr/sbin/dnctl")
+        .args(["pipe", &pipe_id.to_string(), "delete"])
+        .output()
+    {
+        Ok(out) if out.status.success() => true,
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            // Treat already-absent pipe as cleaned so we don't spin retrying delete.
+            if stderr.contains("not found") || stderr.contains("No such") {
+                return true;
+            }
+            eprintln!(
+                "dnctl pipe {pipe_id} delete failed ({}): {}",
+                out.status,
+                stderr.trim()
+            );
+            false
+        }
+        Err(err) => {
+            eprintln!("failed to run dnctl pipe {pipe_id} delete: {err}");
+            false
+        }
+    }
 }
 
 fn load_pf_anchor(ruleset: &str) -> bool {
     let Ok(mut child) = Command::new("/sbin/pfctl")
         .args(["-a", PF_ANCHOR, "-f", "-"])
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
     else {
+        eprintln!("failed to spawn pfctl -a {PF_ANCHOR} -f -");
         return false;
     };
 
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(ruleset.as_bytes());
     }
-    child.wait().map(|s| s.success()).unwrap_or(false)
+    match child.wait_with_output() {
+        Ok(out) if out.status.success() => true,
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            eprintln!(
+                "pfctl -a {PF_ANCHOR} -f - failed ({}): {}",
+                out.status,
+                stderr.trim()
+            );
+            false
+        }
+        Err(err) => {
+            eprintln!("failed waiting on pfctl -a {PF_ANCHOR} -f -: {err}");
+            false
+        }
+    }
 }
 
 #[cfg(test)]
@@ -427,5 +525,25 @@ mod tests {
         pipe_map.insert("bin:curl".into(), (Some(200), None));
 
         assert_eq!(render_pf_ruleset(&ports, &rules, &pipe_map), "");
+    }
+
+    #[test]
+    fn clearing_rule_removes_entry() {
+        let mut eng = ShaperEngine::new(true);
+        eng.set_rule(AppRule {
+            app_id: "/Applications/Google Chrome.app".into(),
+            download_limit_bps: Some(1_000_000),
+            upload_limit_bps: None,
+            blocked: false,
+        });
+        assert!(eng.rules.contains_key("/Applications/Google Chrome.app"));
+
+        eng.set_rule(AppRule {
+            app_id: "/Applications/Google Chrome.app".into(),
+            download_limit_bps: None,
+            upload_limit_bps: None,
+            blocked: false,
+        });
+        assert!(!eng.rules.contains_key("/Applications/Google Chrome.app"));
     }
 }

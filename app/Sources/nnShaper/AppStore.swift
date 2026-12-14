@@ -13,7 +13,12 @@ final class AppStore: ObservableObject {
     @Published var selectedFilter: AppFilterTab = .active
     @Published var searchText: String = ""
     @Published var expandedAppId: String? {
-        didSet { syncInteractionFreeze() }
+        didSet {
+            if activeLimitEditor?.appId != expandedAppId {
+                activeLimitEditor = nil
+            }
+            syncInteractionFreeze()
+        }
     }
     @Published var hoveredAppId: String? {
         didSet { syncInteractionFreeze() }
@@ -24,6 +29,11 @@ final class AppStore: ObservableObject {
     @Published var draftUlSlider: [String: Double] = [:] {
         didSet { syncInteractionFreeze() }
     }
+    @Published var activeLimitEditor: LimitEditorTarget? {
+        didSet { syncInteractionFreeze() }
+    }
+    @Published var customLimitInput: String = ""
+    @Published var customLimitUnit: CustomInputUnit = .kilo
     @Published var speedUnit: SpeedUnit {
         didSet {
             UserDefaults.standard.set(speedUnit.rawValue, forKey: "nnshaper.speedUnit")
@@ -97,6 +107,7 @@ final class AppStore: ObservableObject {
         isSortGraceFrozen = false
         hoveredAppId = nil
         expandedAppId = nil
+        activeLimitEditor = nil
         lastActivelyInteracting = false
         pendingForceReorderOnNextSnapshot = true
         refreshAppOrder(force: true)
@@ -109,7 +120,24 @@ final class AppStore: ObservableObject {
         isHoveringAppList = false
         isSortGraceFrozen = false
         hoveredAppId = nil
+        activeLimitEditor = nil
         lastActivelyInteracting = false
+    }
+
+    func toggleLimitEditor(appId: String, direction: LimitDirection, currentBps: UInt64?) {
+        let target = LimitEditorTarget(appId: appId, direction: direction)
+        if activeLimitEditor == target {
+            activeLimitEditor = nil
+        } else {
+            let prefill = ThrottleScale.prefillInput(for: currentBps, speedUnit: speedUnit)
+            customLimitInput = prefill.text
+            customLimitUnit = prefill.unit
+            activeLimitEditor = target
+        }
+    }
+
+    func closeLimitEditor() {
+        activeLimitEditor = nil
     }
 
     func stop() {
@@ -147,6 +175,7 @@ final class AppStore: ObservableObject {
 
     private var isActivelyInteractingWithList: Bool {
         expandedAppId != nil
+            || activeLimitEditor != nil
             || isHoveringAppList
             || hoveredAppId != nil
             || !draftDlSlider.isEmpty

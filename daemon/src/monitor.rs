@@ -301,7 +301,7 @@ pub fn spawn_nettop_collector(
 
             let Ok(mut child) = Command::new("/usr/bin/nettop")
                 .args(["-P", "-L", "0", "-s", "1", "-n", "-d", "-J", "bytes_in,bytes_out"])
-                .stdin(Stdio::null())
+                .stdin(Stdio::piped())
                 .stdout(slave_stdio)
                 .stderr(Stdio::null())
                 .spawn()
@@ -309,6 +309,8 @@ pub fn spawn_nettop_collector(
                 std::thread::sleep(Duration::from_secs(2));
                 continue;
             };
+            // Keep stdin pipe open so macOS nettop does not spin on immediate EOF from /dev/null.
+            let child_stdin = child.stdin.take();
             child_pid_out.store(child.id() as i32, Ordering::Relaxed);
 
             let master_raw_fd = master_file.as_raw_fd();
@@ -409,6 +411,7 @@ pub fn spawn_nettop_collector(
                 }
             }
 
+            drop(child_stdin);
             child_pid_out.store(0, Ordering::Relaxed);
             let _ = child.kill();
             let _ = child.wait();
