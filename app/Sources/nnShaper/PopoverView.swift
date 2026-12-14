@@ -75,30 +75,54 @@ struct PopoverView: View {
 
             Spacer()
 
-            // Master Power Toggle
-            Toggle(
-                "",
-                isOn: Binding(
-                    get: { store.isDaemonConnected && store.snapshot.shaperEnabled },
-                    set: { _ in store.toggleMasterShaper() }
+            HStack(spacing: 4) {
+                // Master Power Toggle
+                Toggle(
+                    "",
+                    isOn: Binding(
+                        get: { store.isDaemonConnected && store.snapshot.shaperEnabled },
+                        set: { _ in store.toggleMasterShaper() }
+                    )
                 )
-            )
-            .toggleStyle(.switch)
-            .controlSize(.mini)
-            .labelsHidden()
-            .tint(Theme.emeraldGreen)
-            .help(store.isDaemonConnected ? "Enable / Pause Kernel Shaper" : "Install nnshaperd to enable shaping")
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .labelsHidden()
+                .tint(Theme.emeraldGreen)
+                .help(store.isDaemonConnected ? "Enable / Pause Kernel Shaper" : "Install nnshaperd to enable shaping")
+                .padding(.trailing, 2)
 
-            // Settings Gear
-            Button(action: onOpenSettings) {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundColor(Theme.onSurfaceVariant)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
+                // Pin Popover Toggle
+                Button {
+                    store.togglePopoverPinned()
+                } label: {
+                    Image(systemName: store.isPopoverPinned ? "pin.fill" : "pin")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(store.isPopoverPinned ? Theme.electricBlue : Theme.onSurfaceVariant)
+                        .frame(width: 26, height: 26)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(store.isPopoverPinned ? Theme.electricBlue.opacity(0.16) : Color.clear)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(store.isPopoverPinned ? Theme.electricBlue.opacity(0.45) : Color.clear, lineWidth: 1)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(store.isPopoverPinned ? "Unpin Panel (Auto-hide on outside click)" : "Pin Panel (Keep open)")
+
+                // Settings Gear
+                Button(action: onOpenSettings) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(Theme.onSurfaceVariant)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Preferences & Daemon Setup")
             }
-            .buttonStyle(.plain)
-            .help("Preferences & Daemon Setup")
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)

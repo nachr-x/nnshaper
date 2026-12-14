@@ -49,8 +49,10 @@ final class AppStore: ObservableObject {
     @Published var launchAtLogin: Bool = false
     @Published var isManagingDaemon: Bool = false
     @Published var daemonActionMessage: String?
+    @Published var isPopoverPinned: Bool = false
 
     var onOpenSettings: (() -> Void)?
+    var onPinStateChanged: ((Bool) -> Void)?
 
     private let daemonClient = DaemonClient()
     private let localMonitor = LocalMonitor()
@@ -122,6 +124,11 @@ final class AppStore: ObservableObject {
         hoveredAppId = nil
         activeLimitEditor = nil
         lastActivelyInteracting = false
+    }
+
+    func togglePopoverPinned() {
+        isPopoverPinned.toggle()
+        onPinStateChanged?(isPopoverPinned)
     }
 
     func toggleLimitEditor(appId: String, direction: LimitDirection, currentBps: UInt64?) {

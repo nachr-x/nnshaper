@@ -24,6 +24,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         store.onOpenSettings = { [weak self] in
             self?.openSettingsWindow()
         }
+        store.onPinStateChanged = { [weak self] pinned in
+            self?.applyPopoverPinState(pinned)
+        }
         store.start()
 
         setupStatusItem()
@@ -31,9 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        if let monitor = eventMonitor {
-            NSEvent.removeMonitor(monitor)
-        }
+        stopOutsideClickMonitor()
         store.stop()
     }
 
@@ -61,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func setupPopover() {
         let pop = NSPopover()
-        pop.behavior = .transient
+        pop.behavior = store.isPopoverPinned ? .applicationDefined : .transient
         pop.animates = true
         pop.delegate = self
         pop.contentSize = NSSize(width: Theme.panelWidth, height: 520)
@@ -85,38 +86,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if pop.isShown {
             closePopover()
         } else {
+            pop.behavior = store.isPopoverPinned ? .applicationDefined : .transient
             store.handlePopoverWillOpen()
             pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             NSApp.activate(ignoringOtherApps: true)
-            startOutsideClickMonitor()
+            if store.isPopoverPinned {
+                stopOutsideClickMonitor()
+                pop.contentViewController?.view.window?.hidesOnDeactivate = false
+            } else {
+                startOutsideClickMonitor()
+            }
         }
     }
 
     private func closePopover() {
         popover?.performClose(nil)
-        if let monitor = eventMonitor {
-            NSEvent.removeMonitor(monitor)
-            eventMonitor = nil
-        }
+        stopOutsideClickMonitor()
         store.handlePopoverDidClose()
+    }
+
+    func popoverDidShow(_ notification: Notification) {
+        if store.isPopoverPinned {
+            popover?.contentViewController?.view.window?.hidesOnDeactivate = false
+        }
     }
 
     func popoverDidClose(_ notification: Notification) {
-        if let monitor = eventMonitor {
-            NSEvent.removeMonitor(monitor)
-            eventMonitor = nil
-        }
+        stopOutsideClickMonitor()
         store.handlePopoverDidClose()
     }
 
-    private func startOutsideClickMonitor() {
-        if let monitor = eventMonitor {
-            NSEvent.removeMonitor(monitor)
+    private func applyPopoverPinState(_ pinned: Bool) {
+        popover?.behavior = pinned ? .applicationDefined : .transient
+        if pinned {
+            stopOutsideClickMonitor()
+            popover?.contentViewController?.view.window?.hidesOnDeactivate = false
+        } else if popover?.isShown == true {
+            startOutsideClickMonitor()
         }
+    }
+
+    private func startOutsideClickMonitor() {
+        stopOutsideClickMonitor()
         eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.closePopover()
+                guard let self, !self.store.isPopoverPinned else { return }
+                self.closePopover()
             }
+        }
+    }
+
+    private func stopOutsideClickMonitor() {
+        if let monitor = eventMonitor {
+            NSEvent.removeMonitor(monitor)
+            eventMonitor = nil
         }
     }
 
