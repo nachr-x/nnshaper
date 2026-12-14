@@ -8,6 +8,13 @@ use crate::protocol::AppRule;
 const PF_ANCHOR: &str = "com.apple/nnshaper";
 const PIPE_BASE: u32 = 200;
 
+/// XNU dummynet `dn_pipe.bandwidth` is signed 32-bit bit/s (INT32_MAX = 2,147,483,647).
+/// Cap at 2,100,000 Kbit/s (2.10 Gbps = 262,500,000 B/s) so both 2.00 Gbps (2,000,000 Kbit/s)
+/// and 250 MiB/s (2,097,152 Kbit/s) fit cleanly without ever overflowing 32-bit `dnctl`.
+const MIN_PIPE_KBIT: u64 = 8;
+const MAX_PIPE_KBIT: u64 = 2_100_000;
+const MAX_LIMIT_BPS: u64 = 262_500_000;
+
 #[derive(Debug, Clone)]
 pub struct ResolvedAppPorts {
     pub app_id: String,
@@ -53,7 +60,9 @@ impl ShaperEngine {
         }
     }
 
-    pub fn set_rule(&mut self, rule: AppRule) {
+    pub fn set_rule(&mut self, mut rule: AppRule) {
+        rule.download_limit_bps = rule.download_limit_bps.map(|v| v.min(MAX_LIMIT_BPS));
+        rule.upload_limit_bps = rule.upload_limit_bps.map(|v| v.min(MAX_LIMIT_BPS));
         if !rule.blocked && rule.download_limit_bps.is_none() && rule.upload_limit_bps.is_none() {
             self.rules.remove(&rule.app_id);
         } else {
@@ -285,7 +294,19 @@ impl Drop for ShaperEngine {
 
 pub fn bps_to_kbit(bytes_per_sec: u64) -> u64 {
     let kbit = (bytes_per_sec.saturating_mul(8)) / 1000;
-    kbit.max(8)
+    kbit.clamp(MIN_PIPE_KBIT, MAX_PIPE_KBIT)
+}
+
+pub fn pipe_queue_arg(kbit: u64) -> &'static str {
+    if kbit >= 600_000 {
+        "960Kbytes"
+    } else if kbit >= 200_000 {
+        "512Kbytes"
+    } else if kbit >= 50_000 {
+        "256Kbytes"
+    } else {
+        "50"
+    }
 }
 
 fn format_port_spec(ports: &BTreeSet<u16>) -> String {
@@ -364,13 +385,17 @@ pub fn render_pf_ruleset(
 }
 
 fn configure_dnctl_pipe(pipe_id: u32, kbit: u64) -> bool {
+    let safe_kbit = kbit.clamp(MIN_PIPE_KBIT, MAX_PIPE_KBIT);
+    let queue_arg = pipe_queue_arg(safe_kbit);
     match Command::new("/usr/sbin/dnctl")
         .args([
             "pipe",
             &pipe_id.to_string(),
             "config",
             "bw",
-            &format!("{kbit}Kbit/s"),
+            &format!("{safe_kbit}Kbit/s"),
+            "queue",
+            queue_arg,
         ])
         .output()
     {
@@ -378,7 +403,7 @@ fn configure_dnctl_pipe(pipe_id: u32, kbit: u64) -> bool {
         Ok(out) => {
             let stderr = String::from_utf8_lossy(&out.stderr);
             eprintln!(
-                "dnctl pipe {pipe_id} config bw {kbit}Kbit/s failed ({}): {}",
+                "dnctl pipe {pipe_id} config bw {safe_kbit}Kbit/s queue {queue_arg} failed ({}): {}",
                 out.status,
                 stderr.trim()
             );
@@ -545,5 +570,38 @@ mod tests {
             blocked: false,
         });
         assert!(!eng.rules.contains_key("/Applications/Google Chrome.app"));
+    }
+
+    #[test]
+    fn bps_to_kbit_clamps_to_safe_32bit_dummynet_range() {
+        assert_eq!(bps_to_kbit(0), 8);
+        assert_eq!(bps_to_kbit(250_000_000), 2_000_000);
+        assert_eq!(bps_to_kbit(262_144_000), 2_097_152);
+        assert_eq!(bps_to_kbit(625_000_000), 2_100_000);
+        assert_eq!(bps_to_kbit(u64::MAX), 2_100_000);
+        assert!(bps_to_kbit(u64::MAX) * 1000 <= i32::MAX as u64);
+    }
+
+    #[test]
+    fn set_rule_clamps_limits_to_max_limit_bps() {
+        let mut eng = ShaperEngine::new(true);
+        eng.set_rule(AppRule {
+            app_id: "bin:iperf3".into(),
+            download_limit_bps: Some(625_000_000),
+            upload_limit_bps: Some(250_000_000),
+            blocked: false,
+        });
+        let stored = eng.rules.get("bin:iperf3").expect("rule stored");
+        assert_eq!(stored.download_limit_bps, Some(MAX_LIMIT_BPS));
+        assert_eq!(stored.upload_limit_bps, Some(250_000_000));
+    }
+
+    #[test]
+    fn pipe_queue_arg_scales_with_bandwidth() {
+        assert_eq!(pipe_queue_arg(10_000), "50");
+        assert_eq!(pipe_queue_arg(100_000), "256Kbytes");
+        assert_eq!(pipe_queue_arg(500_000), "512Kbytes");
+        assert_eq!(pipe_queue_arg(1_000_000), "960Kbytes");
+        assert_eq!(pipe_queue_arg(2_000_000), "960Kbytes");
     }
 }
