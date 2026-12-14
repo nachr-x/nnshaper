@@ -300,78 +300,103 @@ struct AppRowView: View {
     @ViewBuilder
     private func customLimitEditor(direction: LimitDirection) -> some View {
         let isDownload = (direction == .download)
-        let parsedCustom = ThrottleScale.parseCustomInput(
+        let validation = ThrottleScale.validateCustomInput(
             store.customLimitInput,
             inputUnit: store.customLimitUnit,
             speedUnit: speedUnit
         )
-
-        HStack(spacing: 5) {
-            TextField("Custom", text: $store.customLimitInput)
-                .textFieldStyle(.plain)
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .foregroundColor(Theme.onSurface)
-                .padding(.horizontal, 7)
-                .frame(height: 24)
-                .background(Theme.surfaceLowest)
-                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .stroke(Theme.outlineVariant.opacity(0.55), lineWidth: 1)
-                )
-                .onSubmit {
-                    if let bps = parsedCustom {
-                        applyCustomLimit(bps: bps, isDownload: isDownload)
-                    }
-                }
-
-            HStack(spacing: 2) {
-                ForEach(CustomInputUnit.allCases) { inputUnit in
-                    let selected = (store.customLimitUnit == inputUnit)
-                    Button {
-                        store.customLimitUnit = inputUnit
-                    } label: {
-                        Text(inputUnit.label(for: speedUnit))
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3.5)
-                            .background(selected ? Theme.surfaceContainerHighest : Color.clear)
-                            .foregroundColor(selected ? Theme.onSurface : Theme.onSurfaceVariant)
-                            .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                }
+        let parsedCustom: UInt64? = {
+            if case .valid(let bps) = validation { return bps }
+            return nil
+        }()
+        let limitWarning: String? = {
+            if case .exceedsMax(let maxLabel) = validation {
+                return "macOS dummynet limit: max \(maxLabel)"
             }
-            .padding(2)
-            .background(Theme.surfaceLowest)
-            .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                    .stroke(Theme.outlineVariant.opacity(0.5), lineWidth: 1)
-            )
+            return nil
+        }()
 
-            Button {
-                if let bps = parsedCustom {
-                    applyCustomLimit(bps: bps, isDownload: isDownload)
-                }
-            } label: {
-                Text("Set")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .padding(.horizontal, 9)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                TextField("Custom", text: $store.customLimitInput)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundColor(Theme.onSurface)
+                    .padding(.horizontal, 7)
                     .frame(height: 24)
-                    .background(parsedCustom != nil ? Theme.throttledContainer : Theme.surfaceContainerHigh)
-                    .foregroundColor(parsedCustom != nil ? Theme.onThrottledContainer : Theme.onSurfaceVariant.opacity(0.45))
+                    .background(Theme.surfaceLowest)
                     .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 4, style: .continuous)
                             .stroke(
-                                parsedCustom != nil ? Theme.amberThrottle.opacity(0.45) : Theme.outlineVariant.opacity(0.4),
+                                limitWarning != nil ? Theme.amberThrottle.opacity(0.75) : Theme.outlineVariant.opacity(0.55),
                                 lineWidth: 1
                             )
                     )
+                    .onSubmit {
+                        if let bps = parsedCustom {
+                            applyCustomLimit(bps: bps, isDownload: isDownload)
+                        }
+                    }
+
+                HStack(spacing: 2) {
+                    ForEach(CustomInputUnit.allCases) { inputUnit in
+                        let selected = (store.customLimitUnit == inputUnit)
+                        Button {
+                            store.customLimitUnit = inputUnit
+                        } label: {
+                            Text(inputUnit.label(for: speedUnit))
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3.5)
+                                .background(selected ? Theme.surfaceContainerHighest : Color.clear)
+                                .foregroundColor(selected ? Theme.onSurface : Theme.onSurfaceVariant)
+                                .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(2)
+                .background(Theme.surfaceLowest)
+                .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                        .stroke(Theme.outlineVariant.opacity(0.5), lineWidth: 1)
+                )
+
+                Button {
+                    if let bps = parsedCustom {
+                        applyCustomLimit(bps: bps, isDownload: isDownload)
+                    }
+                } label: {
+                    Text("Set")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .padding(.horizontal, 9)
+                        .frame(height: 24)
+                        .background(parsedCustom != nil ? Theme.throttledContainer : Theme.surfaceContainerHigh)
+                        .foregroundColor(parsedCustom != nil ? Theme.onThrottledContainer : Theme.onSurfaceVariant.opacity(0.45))
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .stroke(
+                                    parsedCustom != nil ? Theme.amberThrottle.opacity(0.45) : Theme.outlineVariant.opacity(0.4),
+                                    lineWidth: 1
+                                )
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(parsedCustom == nil)
             }
-            .buttonStyle(.plain)
-            .disabled(parsedCustom == nil)
+
+            if let warning = limitWarning {
+                HStack(spacing: 4) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 9))
+                    Text(warning)
+                        .font(.system(size: 10, weight: .medium))
+                }
+                .foregroundColor(Theme.amberThrottle)
+            }
         }
         .padding(7)
         .background(Theme.surfaceContainer.opacity(0.8))

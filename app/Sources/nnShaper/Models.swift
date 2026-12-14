@@ -258,14 +258,17 @@ enum SpeedFormatter {
 
     static func formatBytes(_ bytes: UInt64) -> String {
         let val = Double(bytes)
+        let tb = 1024.0 * 1024.0 * 1024.0 * 1024.0
         if val < 1024 {
             return String(format: "%.0f B", val)
         } else if val < 1024 * 1024 {
             return String(format: "%.0f KB", val / 1024.0)
         } else if val < 1024 * 1024 * 1024 {
             return String(format: "%.1f MB", val / (1024.0 * 1024.0))
-        } else {
+        } else if val < tb {
             return String(format: "%.2f GB", val / (1024.0 * 1024.0 * 1024.0))
+        } else {
+            return String(format: "%.2f TB", val / tb)
         }
     }
 }
@@ -296,61 +299,95 @@ struct LimitEditorTarget: Equatable {
     let direction: LimitDirection
 }
 
+enum CustomInputParseResult: Equatable {
+    case empty
+    case invalid
+    case exceedsMax(maxLabel: String)
+    case valid(UInt64)
+}
+
 enum ThrottleScale {
     private static let t0: Double = 0.0
-    private static let t1: Double = 0.25
-    private static let t2: Double = 0.70
-    private static let t3: Double = 0.98
+    private static let t1: Double = 0.22
+    private static let t2: Double = 0.58
+    private static let t3: Double = 0.80
+    private static let t4: Double = 0.94
+    private static let unlimitedT: Double = 0.98
 
-    private static func breakpoints(for unit: SpeedUnit) -> (Double, Double, Double, Double) {
+    private static func breakpoints(for unit: SpeedUnit) -> (Double, Double, Double, Double, Double) {
         switch unit {
         case .bytesPerSec:
-            // Bytes/sec: 100 KB/s -> 1 MB/s -> 20 MB/s -> 100 MB/s
-            return (100.0 * 1024.0, 1024.0 * 1024.0, 20.0 * 1024.0 * 1024.0, 100.0 * 1024.0 * 1024.0)
+            // Bytes/sec: 100 KB/s -> 1 MB/s -> 20 MB/s -> 100 MB/s -> 250 MB/s
+            return (
+                100.0 * 1024.0,
+                1024.0 * 1024.0,
+                20.0 * 1024.0 * 1024.0,
+                100.0 * 1024.0 * 1024.0,
+                250.0 * 1024.0 * 1024.0
+            )
         case .bitsPerSec:
-            // Bits/sec: 1 Mbps -> 10 Mbps -> 100 Mbps -> 500 Mbps
-            return (1_000_000.0, 10_000_000.0, 100_000_000.0, 500_000_000.0)
+            // Bits/sec: 1 Mbps -> 10 Mbps -> 100 Mbps -> 500 Mbps -> 2000 Mbps
+            return (1_000_000.0, 10_000_000.0, 100_000_000.0, 500_000_000.0, 2_000_000_000.0)
         }
     }
 
-    private static func piecewiseValue(t: Double, v0: Double, v1: Double, v2: Double, v3: Double) -> Double {
-        let clampedT = max(t0, min(t3, t))
+    private static func piecewiseValue(
+        t: Double,
+        v0: Double,
+        v1: Double,
+        v2: Double,
+        v3: Double,
+        v4: Double
+    ) -> Double {
+        let clampedT = max(t0, min(t4, t))
         if clampedT <= t1 {
             let ratio = (clampedT - t0) / (t1 - t0)
             return v0 + (v1 - v0) * ratio
         } else if clampedT <= t2 {
             let ratio = (clampedT - t1) / (t2 - t1)
             return v1 + (v2 - v1) * ratio
-        } else {
+        } else if clampedT <= t3 {
             let ratio = (clampedT - t2) / (t3 - t2)
             return v2 + (v3 - v2) * ratio
+        } else {
+            let ratio = (clampedT - t3) / (t4 - t3)
+            return v3 + (v4 - v3) * ratio
         }
     }
 
-    private static func inversePiecewiseT(v: Double, v0: Double, v1: Double, v2: Double, v3: Double) -> Double {
+    private static func inversePiecewiseT(
+        v: Double,
+        v0: Double,
+        v1: Double,
+        v2: Double,
+        v3: Double,
+        v4: Double
+    ) -> Double {
         if v <= v0 {
             return t0
         }
-        if v >= v3 {
-            return 0.97
+        if v >= v4 {
+            return t4
         }
         if v <= v1 {
             return t0 + ((v - v0) / (v1 - v0)) * (t1 - t0)
         } else if v <= v2 {
             return t1 + ((v - v1) / (v2 - v1)) * (t2 - t1)
-        } else {
+        } else if v <= v3 {
             return t2 + ((v - v2) / (v3 - v2)) * (t3 - t2)
+        } else {
+            return t3 + ((v - v3) / (v4 - v3)) * (t4 - t3)
         }
     }
 
-    /// Converts slider value [0.0, 1.0] to bytes/sec using a 3-segment piecewise linear scale,
-    /// or returns nil if >= 0.98 (unlimited).
+    /// Converts slider value [0.0, 1.0] to bytes/sec using a 4-segment piecewise linear scale
+    /// with a plateau at [0.94, 0.98) on the max limit, or returns nil if >= 0.98 (unlimited).
     static func bpsFromSlider(_ t: Double, unit: SpeedUnit) -> UInt64? {
-        if t >= t3 {
+        if t >= unlimitedT {
             return nil
         }
-        let (v0, v1, v2, v3) = breakpoints(for: unit)
-        let raw = piecewiseValue(t: t, v0: v0, v1: v1, v2: v2, v3: v3)
+        let (v0, v1, v2, v3, v4) = breakpoints(for: unit)
+        let raw = piecewiseValue(t: t, v0: v0, v1: v1, v2: v2, v3: v3, v4: v4)
 
         switch unit {
         case .bytesPerSec:
@@ -361,15 +398,17 @@ enum ThrottleScale {
                 step = 512.0 * 1024.0          // 0.5 MB/s
             } else if raw < 20.0 * 1024.0 * 1024.0 {
                 step = 1024.0 * 1024.0         // 1 MB/s
-            } else {
+            } else if raw < 100.0 * 1024.0 * 1024.0 {
                 step = 5.0 * 1024.0 * 1024.0   // 5 MB/s
+            } else {
+                step = 10.0 * 1024.0 * 1024.0  // 10 MB/s
             }
             var rounded = (raw / step).rounded() * step
             // 1000 KB/s (from 50 KB/s step) snaps cleanly to 1 MB/s (1024 KB/s)
             if raw < 1024.0 * 1024.0 && rounded >= 1000.0 * 1024.0 {
                 rounded = 1024.0 * 1024.0
             }
-            return UInt64(max(v0, min(v3, rounded)))
+            return UInt64(max(v0, min(v4, rounded)))
 
         case .bitsPerSec:
             let bitStep: Double
@@ -377,25 +416,50 @@ enum ThrottleScale {
                 bitStep = 500_000.0            // 0.5 Mbps
             } else if raw < 100_000_000.0 {
                 bitStep = 5_000_000.0          // 5 Mbps
-            } else {
+            } else if raw < 500_000_000.0 {
                 bitStep = 10_000_000.0         // 10 Mbps
+            } else {
+                bitStep = 50_000_000.0         // 50 Mbps
             }
-            let roundedBits = max(v0, min(v3, (raw / bitStep).rounded() * bitStep))
+            let roundedBits = max(v0, min(v4, (raw / bitStep).rounded() * bitStep))
             return UInt64((roundedBits / 8.0).rounded())
         }
     }
 
     static func sliderFromBps(_ bps: UInt64?, unit: SpeedUnit) -> Double {
         guard let bps else { return 1.0 }
-        let (v0, v1, v2, v3) = breakpoints(for: unit)
+        let (v0, v1, v2, v3, v4) = breakpoints(for: unit)
         let metricVal = (unit == .bytesPerSec) ? Double(bps) : Double(bps) * 8.0
-        return inversePiecewiseT(v: metricVal, v0: v0, v1: v1, v2: v2, v3: v3)
+        return inversePiecewiseT(v: metricVal, v0: v0, v1: v1, v2: v2, v3: v3, v4: v4)
     }
 
-    static func parseCustomInput(_ text: String, inputUnit: CustomInputUnit, speedUnit: SpeedUnit) -> UInt64? {
+    static let minLimitBps: UInt64 = 1024
+
+    static func maxLimitBps(for unit: SpeedUnit) -> UInt64 {
+        switch unit {
+        case .bytesPerSec:
+            return 250 * 1024 * 1024 // 250 MB/s (2,097,152 Kbit/s < INT32_MAX bit/s)
+        case .bitsPerSec:
+            return 250_000_000       // 2000 Mbps / 2.00 Gbps (2,000,000 Kbit/s < INT32_MAX bit/s)
+        }
+    }
+
+    static func maxLimitLabel(for unit: SpeedUnit) -> String {
+        switch unit {
+        case .bytesPerSec:
+            return "250 MB/s"
+        case .bitsPerSec:
+            return "2000 Mbps"
+        }
+    }
+
+    static func validateCustomInput(_ text: String, inputUnit: CustomInputUnit, speedUnit: SpeedUnit) -> CustomInputParseResult {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let num = Double(trimmed), num.isFinite, num > 0 else {
-            return nil
+        guard !trimmed.isEmpty else {
+            return .empty
+        }
+        guard let num = Double(trimmed), num.isFinite, num > 0 else {
+            return .invalid
         }
         let rawBps: Double
         switch (speedUnit, inputUnit) {
@@ -408,9 +472,22 @@ enum ThrottleScale {
         case (.bitsPerSec, .mega):
             rawBps = num * 1_000_000.0 / 8.0
         }
-        guard rawBps.isFinite else { return nil }
-        let clamped = max(1024.0, min(1_000_000_000.0, rawBps.rounded()))
-        return UInt64(clamped)
+        guard rawBps.isFinite else {
+            return .invalid
+        }
+        let rounded = rawBps.rounded()
+        if rounded > Double(maxLimitBps(for: speedUnit)) {
+            return .exceedsMax(maxLabel: maxLimitLabel(for: speedUnit))
+        }
+        let clamped = max(Double(minLimitBps), rounded)
+        return .valid(UInt64(clamped))
+    }
+
+    static func parseCustomInput(_ text: String, inputUnit: CustomInputUnit, speedUnit: SpeedUnit) -> UInt64? {
+        if case .valid(let bps) = validateCustomInput(text, inputUnit: inputUnit, speedUnit: speedUnit) {
+            return bps
+        }
+        return nil
     }
 
     static func prefillInput(for bps: UInt64?, speedUnit: SpeedUnit) -> (text: String, unit: CustomInputUnit) {

@@ -356,10 +356,10 @@ final class LocalMonitor: @unchecked Sendable {
 
             var ifmd = ifmibdata()
             var len = MemoryLayout<ifmibdata>.size
-            var mib: [Int32] = [CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, Int32(list[idx].if_index), IFDATA_GENERAL]
+            var mib: [Int32] = [CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, Int32(bitPattern: list[idx].if_index), IFDATA_GENERAL]
             guard sysctl(&mib, UInt32(mib.count), &ifmd, &len, nil, 0) == 0 else { continue }
 
-            let flags = Int32(ifmd.ifmd_flags)
+            let flags = Int32(bitPattern: ifmd.ifmd_flags)
             if (flags & IFF_LOOPBACK) != 0 { continue }
             if (flags & (IFF_UP | IFF_RUNNING)) != (IFF_UP | IFF_RUNNING) { continue }
 
