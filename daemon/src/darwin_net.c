@@ -3,10 +3,10 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <ifaddrs.h>
 #include <libproc.h>
 #include <net/if.h>
 #include <net/if_dl.h>
+#include <net/if_mib.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <stdint.h>
@@ -15,6 +15,7 @@
 #include <string.h>
 #include <sys/proc_info.h>
 #include <sys/socket.h>
+#include <sys/sysctl.h>
 #include <termios.h>
 #include <unistd.h>
 #include <util.h>
@@ -192,8 +193,8 @@ static int query_sc_primary_interface(char *out_buf, uint32_t buf_len) {
 }
 
 int32_t nn_global_if_bytes(uint64_t *out_rx, uint64_t *out_tx, char *out_primary_if, uint32_t if_buf_len) {
-    struct ifaddrs *ifap = NULL;
-    if (getifaddrs(&ifap) != 0 || !ifap) {
+    struct if_nameindex *list = if_nameindex();
+    if (!list) {
         return -1;
     }
 
@@ -202,42 +203,44 @@ int32_t nn_global_if_bytes(uint64_t *out_rx, uint64_t *out_tx, char *out_primary
     uint64_t best_en_bytes = 0;
     char best_if[64] = {0};
 
-    for (struct ifaddrs *ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
-        if (!ifa->ifa_name || !ifa->ifa_addr || !ifa->ifa_data) {
+    for (size_t i = 0; list[i].if_index != 0 && list[i].if_name != NULL; i++) {
+        const char *ifname = list[i].if_name;
+        if (is_excluded_if(ifname)) {
             continue;
         }
-        if (ifa->ifa_addr->sa_family != AF_LINK) {
+
+        struct ifmibdata ifmd;
+        size_t len = sizeof(ifmd);
+        int mib[6] = { CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, (int)list[i].if_index, IFDATA_GENERAL };
+        if (sysctl(mib, 6, &ifmd, &len, NULL, 0) != 0) {
             continue;
         }
-        unsigned int flags = ifa->ifa_flags;
+
+        unsigned int flags = ifmd.ifmd_flags;
         if ((flags & IFF_LOOPBACK) != 0) {
             continue;
         }
         if ((flags & (IFF_UP | IFF_RUNNING)) != (IFF_UP | IFF_RUNNING)) {
             continue;
         }
-        if (is_excluded_if(ifa->ifa_name)) {
-            continue;
-        }
 
-        const struct if_data *ifd = (const struct if_data *)ifa->ifa_data;
-        uint64_t rx = (uint64_t)ifd->ifi_ibytes;
-        uint64_t tx = (uint64_t)ifd->ifi_obytes;
+        uint64_t rx = (uint64_t)ifmd.ifmd_data.ifi_ibytes;
+        uint64_t tx = (uint64_t)ifmd.ifmd_data.ifi_obytes;
         total_rx += rx;
         total_tx += tx;
 
         uint64_t sum = rx + tx;
-        if (strncmp(ifa->ifa_name, "en", 2) == 0) {
+        if (strncmp(ifname, "en", 2) == 0) {
             if (best_if[0] == '\0' || sum > best_en_bytes) {
                 best_en_bytes = sum;
-                snprintf(best_if, sizeof(best_if), "%s", ifa->ifa_name);
+                snprintf(best_if, sizeof(best_if), "%s", ifname);
             }
         } else if (best_if[0] == '\0') {
-            snprintf(best_if, sizeof(best_if), "%s", ifa->ifa_name);
+            snprintf(best_if, sizeof(best_if), "%s", ifname);
         }
     }
 
-    freeifaddrs(ifap);
+    if_freenameindex(list);
 
     if (out_rx) {
         *out_rx = total_rx;

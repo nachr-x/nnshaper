@@ -336,11 +336,10 @@ final class LocalMonitor: @unchecked Sendable {
     }
 
     private func readGlobalIfBytes() -> (rx: UInt64, tx: UInt64, primaryIf: String)? {
-        var ifap: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifap) == 0, let first = ifap else {
+        guard let list = if_nameindex() else {
             return nil
         }
-        defer { freeifaddrs(first) }
+        defer { if_freenameindex(list) }
 
         let excludedPrefixes = ["lo", "awdl", "llw", "anpi", "anri", "bridge", "gif", "stf", "utun", "ap", "nan", "XHC"]
         var totalRx: UInt64 = 0
@@ -348,25 +347,24 @@ final class LocalMonitor: @unchecked Sendable {
         var bestEnBytes: UInt64 = 0
         var bestIf = ""
 
-        var cursor: UnsafeMutablePointer<ifaddrs>? = first
-        while let ifa = cursor {
-            defer { cursor = ifa.pointee.ifa_next }
-            guard let namePtr = ifa.pointee.ifa_name,
-                  let addr = ifa.pointee.ifa_addr,
-                  let dataPtr = ifa.pointee.ifa_data,
-                  addr.pointee.sa_family == UInt8(AF_LINK)
-            else { continue }
-
-            let flags = Int32(ifa.pointee.ifa_flags)
-            if (flags & IFF_LOOPBACK) != 0 { continue }
-            if (flags & (IFF_UP | IFF_RUNNING)) != (IFF_UP | IFF_RUNNING) { continue }
-
+        var idx = 0
+        while list[idx].if_index != 0 {
+            defer { idx += 1 }
+            guard let namePtr = list[idx].if_name else { continue }
             let name = String(cString: namePtr)
             if excludedPrefixes.contains(where: { name.hasPrefix($0) }) { continue }
 
-            let ifData = dataPtr.assumingMemoryBound(to: if_data.self).pointee
-            let rx = UInt64(ifData.ifi_ibytes)
-            let tx = UInt64(ifData.ifi_obytes)
+            var ifmd = ifmibdata()
+            var len = MemoryLayout<ifmibdata>.size
+            var mib: [Int32] = [CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, Int32(list[idx].if_index), IFDATA_GENERAL]
+            guard sysctl(&mib, UInt32(mib.count), &ifmd, &len, nil, 0) == 0 else { continue }
+
+            let flags = Int32(ifmd.ifmd_flags)
+            if (flags & IFF_LOOPBACK) != 0 { continue }
+            if (flags & (IFF_UP | IFF_RUNNING)) != (IFF_UP | IFF_RUNNING) { continue }
+
+            let rx = ifmd.ifmd_data.ifi_ibytes
+            let tx = ifmd.ifmd_data.ifi_obytes
             totalRx &+= rx
             totalTx &+= tx
 

@@ -115,3 +115,22 @@ pub fn open_pty() -> Option<(i32, i32)> {
 pub fn poll_read(fd: i32, timeout_ms: i32) -> i32 {
     unsafe { nn_poll_read(fd, timeout_ms) }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::global_if_bytes;
+
+    #[test]
+    fn global_if_bytes_reads_64bit_counters() {
+        let first = global_if_bytes().expect("first global_if_bytes call should succeed");
+        let second = global_if_bytes().expect("second global_if_bytes call should succeed");
+        assert!(!first.2.is_empty());
+        assert!(!second.2.is_empty());
+        assert!(second.0 >= first.0);
+        assert!(second.1 >= first.1);
+        println!(
+            "64-bit global_if_bytes: rx={} tx={} primary_if={}",
+            second.0, second.1, second.2
+        );
+    }
+}
