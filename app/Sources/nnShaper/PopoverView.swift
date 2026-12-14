@@ -344,7 +344,8 @@ struct PopoverView: View {
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(.plain)
-            .help("Quit nnShaper")
+            .keyboardShortcut("q", modifiers: .command)
+            .help("Quit nnShaper (⌘Q)")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)

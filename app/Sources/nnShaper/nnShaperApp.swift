@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         store.start()
 
+        setupMainMenu()
         setupStatusItem()
         setupPopover()
     }
@@ -36,6 +37,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         stopOutsideClickMonitor()
         store.stop()
+    }
+
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+        let appMenu = NSMenu()
+        let quitItem = NSMenuItem(
+            title: "Quit nnShaper",
+            action: #selector(quitApp(_:)),
+            keyEquivalent: "q"
+        )
+        quitItem.keyEquivalentModifierMask = [.command]
+        quitItem.target = self
+        appMenu.addItem(quitItem)
+        appMenuItem.submenu = appMenu
+
+        let editMenuItem = NSMenuItem()
+        mainMenu.addItem(editMenuItem)
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
+
+        NSApp.mainMenu = mainMenu
     }
 
     private func setupStatusItem() {
@@ -73,8 +102,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 self?.closePopover()
                 self?.openSettingsWindow()
             },
-            onQuit: {
-                NSApp.terminate(nil)
+            onQuit: { [weak self] in
+                self?.quitApp(nil)
             }
         )
         pop.contentViewController = NSHostingController(rootView: root)
@@ -90,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             store.handlePopoverWillOpen()
             pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             NSApp.activate(ignoringOtherApps: true)
+            pop.contentViewController?.view.window?.makeKey()
             if store.isPopoverPinned {
                 stopOutsideClickMonitor()
                 pop.contentViewController?.view.window?.hidesOnDeactivate = false
@@ -105,9 +135,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         store.handlePopoverDidClose()
     }
 
+    @objc private func quitApp(_ sender: Any?) {
+        closePopover()
+        NSApp.terminate(nil)
+    }
+
     func popoverDidShow(_ notification: Notification) {
-        if store.isPopoverPinned {
-            popover?.contentViewController?.view.window?.hidesOnDeactivate = false
+        if let win = popover?.contentViewController?.view.window {
+            win.makeKey()
+            if store.isPopoverPinned {
+                win.hidesOnDeactivate = false
+            }
         }
     }
 
