@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SystemConfiguration
 
 /// Non-root fallback monitor (`getifaddrs` + `nettop` + `proc_pidpath`) used when `nnshaperd` is not installed.
 final class LocalMonitor: @unchecked Sendable {
@@ -18,7 +19,7 @@ final class LocalMonitor: @unchecked Sendable {
     private let lock = NSLock()
     private var prevIfBytes: (rx: UInt64, tx: UInt64)?
     private var prevIfTime = Date()
-    private var primaryInterface = "en0"
+    private var primaryInterface = "--"
     private var globalRxBps: UInt64 = 0
     private var globalTxBps: UInt64 = 0
     private var sessionRxBytes: UInt64 = 0
@@ -319,6 +320,21 @@ final class LocalMonitor: @unchecked Sendable {
         return ("bin:\(fallbackName)", fallbackName, nil)
     }
 
+    private func readPrimaryInterfaceFromSystemConfig() -> String? {
+        guard let store = SCDynamicStoreCreate(nil, "nnShaper" as CFString, nil, nil) else {
+            return nil
+        }
+        let keys = ["State:/Network/Global/IPv4", "State:/Network/Global/IPv6"]
+        for key in keys {
+            if let dict = SCDynamicStoreCopyValue(store, key as CFString) as? [String: Any],
+               let iface = dict["PrimaryInterface"] as? String,
+               !iface.isEmpty {
+                return iface
+            }
+        }
+        return nil
+    }
+
     private func readGlobalIfBytes() -> (rx: UInt64, tx: UInt64, primaryIf: String)? {
         var ifap: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifap) == 0, let first = ifap else {
@@ -365,6 +381,7 @@ final class LocalMonitor: @unchecked Sendable {
             }
         }
 
-        return (totalRx, totalTx, bestIf.isEmpty ? "en0" : bestIf)
+        let resolvedIf = readPrimaryInterfaceFromSystemConfig() ?? (bestIf.isEmpty ? "--" : bestIf)
+        return (totalRx, totalTx, resolvedIf)
     }
 }

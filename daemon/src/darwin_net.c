@@ -1,3 +1,5 @@
+#include <CoreFoundation/CoreFoundation.h>
+#include <SystemConfiguration/SystemConfiguration.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -152,6 +154,43 @@ static int is_excluded_if(const char *name) {
     return 0;
 }
 
+static int query_sc_primary_interface(char *out_buf, uint32_t buf_len) {
+    if (!out_buf || buf_len == 0) {
+        return 0;
+    }
+    SCDynamicStoreRef store = SCDynamicStoreCreate(NULL, CFSTR("nnshaperd"), NULL, NULL);
+    if (!store) {
+        return 0;
+    }
+
+    CFStringRef keys[2] = {
+        CFSTR("State:/Network/Global/IPv4"),
+        CFSTR("State:/Network/Global/IPv6"),
+    };
+    int found = 0;
+
+    for (size_t i = 0; i < 2 && !found; i++) {
+        CFPropertyListRef val = SCDynamicStoreCopyValue(store, keys[i]);
+        if (!val) {
+            continue;
+        }
+        if (CFGetTypeID(val) == CFDictionaryGetTypeID()) {
+            CFDictionaryRef dict = (CFDictionaryRef)val;
+            CFTypeRef iface = CFDictionaryGetValue(dict, CFSTR("PrimaryInterface"));
+            if (iface && CFGetTypeID(iface) == CFStringGetTypeID()) {
+                if (CFStringGetCString((CFStringRef)iface, out_buf, (CFIndex)buf_len, kCFStringEncodingUTF8) &&
+                    out_buf[0] != '\0') {
+                    found = 1;
+                }
+            }
+        }
+        CFRelease(val);
+    }
+
+    CFRelease(store);
+    return found;
+}
+
 int32_t nn_global_if_bytes(uint64_t *out_rx, uint64_t *out_tx, char *out_primary_if, uint32_t if_buf_len) {
     struct ifaddrs *ifap = NULL;
     if (getifaddrs(&ifap) != 0 || !ifap) {
@@ -207,10 +246,12 @@ int32_t nn_global_if_bytes(uint64_t *out_rx, uint64_t *out_tx, char *out_primary
         *out_tx = total_tx;
     }
     if (out_primary_if && if_buf_len > 0) {
-        if (best_if[0] != '\0') {
-            snprintf(out_primary_if, if_buf_len, "%s", best_if);
-        } else {
-            snprintf(out_primary_if, if_buf_len, "%s", "en0");
+        if (!query_sc_primary_interface(out_primary_if, if_buf_len)) {
+            if (best_if[0] != '\0') {
+                snprintf(out_primary_if, if_buf_len, "%s", best_if);
+            } else {
+                snprintf(out_primary_if, if_buf_len, "%s", "--");
+            }
         }
     }
     return 0;

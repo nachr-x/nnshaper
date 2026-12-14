@@ -92,7 +92,7 @@ struct DaemonSnapshot: Codable, Equatable {
 
     static var empty: DaemonSnapshot {
         DaemonSnapshot(
-            primaryInterface: "en0",
+            primaryInterface: "--",
             globalRxBps: 0,
             globalTxBps: 0,
             sessionRxBytes: 0,

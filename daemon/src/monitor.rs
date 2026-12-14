@@ -46,8 +46,11 @@ impl MonitorState {
                 tx_bps: 0,
             });
         }
+        let primary_interface = ffi::global_if_bytes()
+            .map(|(_, _, iface)| iface)
+            .unwrap_or_else(|| "--".to_string());
         Self {
-            primary_interface: "en0".to_string(),
+            primary_interface,
             global_rx_bps: 0,
             global_tx_bps: 0,
             session_rx_bytes: 0,
