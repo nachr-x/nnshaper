@@ -26,6 +26,8 @@ pub struct AppTrafficEntry {
     pub pids: Vec<i32>,
     pub active_ports_count: usize,
     pub rule: Option<AppRule>,
+    #[serde(default)]
+    pub last_active_unix_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -281,19 +281,8 @@ struct PopoverView: View {
                         .font(.system(size: 12))
                         .foregroundColor(Theme.onSurfaceVariant)
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: 140)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                let collapsedRowHeight: CGFloat = 54
-                let expandedExtraHeight: CGFloat = {
-                    guard let expandedId = store.expandedAppId,
-                          items.contains(where: { $0.appId == expandedId })
-                    else { return 0 }
-                    return store.activeLimitEditor != nil ? 236 : 178
-                }()
-                let estimatedHeight = CGFloat(items.count) * collapsedRowHeight + expandedExtraHeight + 10
-                let listHeight = min(store.maxAppListHeight, max(160, estimatedHeight))
-
                 ScrollView {
                     LazyVStack(spacing: 4) {
                         ForEach(items) { app in
@@ -326,11 +315,11 @@ struct PopoverView: View {
                     .padding(.horizontal, 12)
                     .padding(.bottom, 10)
                 }
-                .frame(height: listHeight)
-                .onHover { hovering in
-                    store.setAppListHovering(hovering)
-                }
             }
+        }
+        .frame(height: store.maxAppListHeight)
+        .onHover { hovering in
+            store.setAppListHovering(hovering)
         }
     }
 

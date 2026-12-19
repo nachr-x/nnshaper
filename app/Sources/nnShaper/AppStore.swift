@@ -9,6 +9,7 @@ final class AppStore: ObservableObject {
     @Published var menuBarTxBps: UInt64 = 0
     @Published var displayAppRates: [String: DisplayRate] = [:]
     @Published private(set) var orderedAppIds: [String] = []
+    @Published private(set) var visibleActiveAppIds: [String] = []
     @Published var isDaemonConnected: Bool = false
     @Published var selectedFilter: AppFilterTab = .active
     @Published var searchText: String = ""
@@ -50,11 +51,12 @@ final class AppStore: ObservableObject {
     @Published var isManagingDaemon: Bool = false
     @Published var daemonActionMessage: String?
     @Published var isPopoverPinned: Bool = false
-    @Published var maxAppListHeight: CGFloat = 360
+    @Published var maxAppListHeight: CGFloat = 380
 
     var onOpenSettings: (() -> Void)?
     var onPinStateChanged: ((Bool) -> Void)?
 
+    private let activeMinimumVisibleCount = 7
     private let daemonClient = DaemonClient()
     private let localMonitor = LocalMonitor()
     private let workerQueue = DispatchQueue(label: "dev.nachr.nnshaper.poll", qos: .utility)
@@ -62,6 +64,7 @@ final class AppStore: ObservableObject {
     private var smoothedMenuBarRx: Double = 0
     private var smoothedMenuBarTx: Double = 0
     private var smoothedAppRates: [String: (rx: Double, tx: Double)] = [:]
+    private var appLastActiveTime: [String: Double] = [:]
     private var isHoveringAppList: Bool = false
     private var isSortGraceFrozen: Bool = false
     private var lastActivelyInteracting: Bool = false
@@ -136,7 +139,7 @@ final class AppStore: ObservableObject {
         let chromeHeight: CGFloat = 276
         let targetTotalHeight = (visibleHeight * 0.60).rounded()
         let maxSafe = max(220, visibleHeight - chromeHeight - 48)
-        let preferred = min(370, max(320, targetTotalHeight - chromeHeight))
+        let preferred = min(380, max(340, targetTotalHeight - chromeHeight))
         let next = min(preferred, maxSafe)
         if abs(maxAppListHeight - next) >= 1 {
             maxAppListHeight = next
@@ -272,6 +275,7 @@ final class AppStore: ObservableObject {
         var nextAppRates: [String: DisplayRate] = [:]
         nextSmoothed.reserveCapacity(snapshot.apps.count)
         nextAppRates.reserveCapacity(snapshot.apps.count)
+        let nowSec = Date().timeIntervalSince1970
 
         for app in snapshot.apps {
             var state = smoothedAppRates[app.appId] ?? (rx: 0.0, tx: 0.0)
@@ -279,6 +283,19 @@ final class AppStore: ObservableObject {
             let appTx = filterRate(raw: app.txBps, smoothed: &state.tx, threshold: threshold, reset: resetSmoothing)
             nextSmoothed[app.appId] = state
             nextAppRates[app.appId] = DisplayRate(rx: appRx, tx: appTx)
+
+            if (appRx &+ appTx) > 0 {
+                appLastActiveTime[app.appId] = nowSec
+            } else if appLastActiveTime[app.appId] == nil,
+                      let daemonMs = app.lastActiveUnixMs,
+                      daemonMs > 0 {
+                appLastActiveTime[app.appId] = Double(daemonMs) / 1000.0
+            }
+        }
+
+        if appLastActiveTime.count > 200 {
+            let liveIds = Set(snapshot.apps.map(\.appId))
+            appLastActiveTime = appLastActiveTime.filter { liveIds.contains($0.key) }
         }
 
         smoothedAppRates = nextSmoothed
@@ -304,6 +321,16 @@ final class AppStore: ObservableObject {
         return UInt64(smoothed.rounded())
     }
 
+    private func lastActiveTimestamp(for app: AppTrafficEntry) -> Double {
+        if let tracked = appLastActiveTime[app.appId] {
+            return tracked
+        }
+        if let daemonMs = app.lastActiveUnixMs, daemonMs > 0 {
+            return Double(daemonMs) / 1000.0
+        }
+        return 0
+    }
+
     private func sortAppsByMetrics(_ apps: [AppTrafficEntry]) -> [AppTrafficEntry] {
         apps.sorted { lhs, rhs in
             let lhsSpeed = displayRxBps(for: lhs) &+ displayTxBps(for: lhs)
@@ -314,6 +341,10 @@ final class AppStore: ObservableObject {
             let rhsHasRule = rhs.rule != nil
             if lhsHasRule != rhsHasRule { return lhsHasRule && !rhsHasRule }
 
+            let lhsLru = lastActiveTimestamp(for: lhs)
+            let rhsLru = lastActiveTimestamp(for: rhs)
+            if lhsLru != rhsLru { return lhsLru > rhsLru }
+
             let lhsSession = lhs.sessionRxBytes &+ lhs.sessionTxBytes
             let rhsSession = rhs.sessionRxBytes &+ rhs.sessionTxBytes
             if lhsSession != rhsSession { return lhsSession > rhsSession }
@@ -322,10 +353,27 @@ final class AppStore: ObservableObject {
         }
     }
 
+    private func computeVisibleActiveIds(from ordered: [AppTrafficEntry]) -> [String] {
+        let priorityCount = ordered.filter {
+            (displayRxBps(for: $0) &+ displayTxBps(for: $0)) > 0 || $0.rule != nil
+        }.count
+        let targetCount = min(ordered.count, max(activeMinimumVisibleCount, priorityCount))
+        var ids = ordered.prefix(targetCount).map(\.appId)
+        if let expanded = expandedAppId,
+           ordered.contains(where: { $0.appId == expanded }),
+           !ids.contains(expanded) {
+            ids.append(expanded)
+        }
+        return ids
+    }
+
     private func refreshAppOrder(force: Bool) {
         if snapshot.apps.isEmpty {
             if !orderedAppIds.isEmpty {
                 orderedAppIds = []
+            }
+            if !visibleActiveAppIds.isEmpty {
+                visibleActiveAppIds = []
             }
             return
         }
@@ -334,10 +382,15 @@ final class AppStore: ObservableObject {
             && !isSortGraceFrozen
             && Date().timeIntervalSince(lastReorderTime) >= 2.0
 
-        if force || orderedAppIds.isEmpty || passiveDue {
-            let next = sortAppsByMetrics(snapshot.apps).map { $0.appId }
+        if force || orderedAppIds.isEmpty || visibleActiveAppIds.isEmpty || passiveDue {
+            let sorted = sortAppsByMetrics(snapshot.apps)
+            let next = sorted.map(\.appId)
             if orderedAppIds != next {
                 orderedAppIds = next
+            }
+            let nextVisible = computeVisibleActiveIds(from: sorted)
+            if visibleActiveAppIds != nextVisible {
+                visibleActiveAppIds = nextVisible
             }
             lastReorderTime = Date()
             return
@@ -361,11 +414,44 @@ final class AppStore: ObservableObject {
         if orderedAppIds != merged {
             orderedAppIds = merged
         }
+
+        // Freeze visible active slots while user interacts so rows never jump out from under the cursor.
+        var mergedVisible: [String] = []
+        mergedVisible.reserveCapacity(max(visibleActiveAppIds.count, activeMinimumVisibleCount))
+        var visibleSeen = Set<String>()
+        for id in visibleActiveAppIds where byId[id] != nil {
+            mergedVisible.append(id)
+            visibleSeen.insert(id)
+        }
+        if let expanded = expandedAppId, byId[expanded] != nil, !visibleSeen.contains(expanded) {
+            mergedVisible.append(expanded)
+            visibleSeen.insert(expanded)
+        }
+        if mergedVisible.count < activeMinimumVisibleCount {
+            for id in merged where !visibleSeen.contains(id) {
+                mergedVisible.append(id)
+                visibleSeen.insert(id)
+                if mergedVisible.count >= activeMinimumVisibleCount {
+                    break
+                }
+            }
+        }
+        if visibleActiveAppIds != mergedVisible {
+            visibleActiveAppIds = mergedVisible
+        }
     }
 
     var filteredApps: [AppTrafficEntry] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let byId = Dictionary(uniqueKeysWithValues: snapshot.apps.map { ($0.appId, $0) })
+
+        if selectedFilter == .active && query.isEmpty {
+            let activeOrdered = visibleActiveAppIds.compactMap { byId[$0] }
+            if !activeOrdered.isEmpty {
+                return activeOrdered
+            }
+        }
+
         let ordered = orderedAppIds.compactMap { byId[$0] }
         let source = ordered.isEmpty && !snapshot.apps.isEmpty ? sortAppsByMetrics(snapshot.apps) : ordered
 

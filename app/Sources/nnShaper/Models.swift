@@ -44,6 +44,7 @@ struct AppTrafficEntry: Codable, Identifiable, Equatable {
     let pids: [Int32]
     let activePortsCount: Int
     let rule: AppRule?
+    let lastActiveUnixMs: UInt64?
 
     var id: String { appId }
 
@@ -58,6 +59,7 @@ struct AppTrafficEntry: Codable, Identifiable, Equatable {
         case pids
         case activePortsCount = "active_ports_count"
         case rule
+        case lastActiveUnixMs = "last_active_unix_ms"
     }
 
     var isBlocked: Bool { rule?.blocked == true }

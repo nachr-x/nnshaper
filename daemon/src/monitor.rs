@@ -4,7 +4,7 @@ use std::os::unix::io::{AsRawFd, FromRawFd};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::ffi;
 use crate::process::{self, AppIdentity};
@@ -13,6 +13,15 @@ use crate::shaper::ShaperEngine;
 
 const HISTORY_LEN: usize = 60;
 const STALE_APP_TTL: Duration = Duration::from_secs(15);
+const MAX_SNAPSHOT_APPS: usize = 50;
+const MAX_TRACKED_APPS: usize = 200;
+
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
 
 #[derive(Debug)]
 struct AppCounters {
@@ -23,6 +32,7 @@ struct AppCounters {
     session_tx_bytes: u64,
     pids: Vec<i32>,
     last_seen: Instant,
+    last_active_unix_ms: u64,
 }
 
 #[derive(Debug)]
@@ -75,6 +85,7 @@ impl MonitorState {
 
     pub fn apply_nettop_sample(&mut self, sample: HashMap<String, (AppIdentity, u64, u64, Vec<i32>)>, elapsed_secs: f64) {
         let now = Instant::now();
+        let now_ms = now_unix_ms();
         let scale = if elapsed_secs > 0.2 { 1.0 / elapsed_secs } else { 1.0 };
 
         // Reset instant rates for existing apps before applying new sample
@@ -94,11 +105,15 @@ impl MonitorState {
                 session_tx_bytes: 0,
                 pids: Vec::new(),
                 last_seen: now,
+                last_active_unix_ms: 0,
             });
             entry.rx_bps = rx_bps;
             entry.tx_bps = tx_bps;
             entry.session_rx_bytes = entry.session_rx_bytes.saturating_add(rx);
             entry.session_tx_bytes = entry.session_tx_bytes.saturating_add(tx);
+            if rx > 0 || tx > 0 {
+                entry.last_active_unix_ms = now_ms;
+            }
             if !pids.is_empty() {
                 entry.pids = pids;
             }
@@ -110,6 +125,29 @@ impl MonitorState {
                 || v.session_tx_bytes > 0
                 || now.duration_since(v.last_seen) < STALE_APP_TTL
         });
+
+        if self.apps.len() > MAX_TRACKED_APPS {
+            let mut ranked: Vec<(String, bool, u64, u64)> = self
+                .apps
+                .iter()
+                .map(|(id, v)| {
+                    (
+                        id.clone(),
+                        v.rx_bps > 0 || v.tx_bps > 0,
+                        v.last_active_unix_ms,
+                        v.session_rx_bytes.saturating_add(v.session_tx_bytes),
+                    )
+                })
+                .collect();
+            ranked.sort_by(|a, b| {
+                b.1.cmp(&a.1)
+                    .then_with(|| b.2.cmp(&a.2))
+                    .then_with(|| b.3.cmp(&a.3))
+            });
+            for (evict_id, _, _, _) in ranked.into_iter().skip(MAX_TRACKED_APPS) {
+                self.apps.remove(&evict_id);
+            }
+        }
     }
 
     pub fn update_running_pids(&mut self, pid_map: HashMap<String, (AppIdentity, Vec<i32>)>) {
@@ -159,6 +197,7 @@ impl MonitorState {
                     pids,
                     active_ports_count,
                     rule,
+                    last_active_unix_ms: counter.last_active_unix_ms,
                 },
             );
         }
@@ -203,6 +242,7 @@ impl MonitorState {
                     pids,
                     active_ports_count,
                     rule: Some(rule.clone()),
+                    last_active_unix_ms: 0,
                 },
             );
         }
@@ -218,6 +258,7 @@ impl MonitorState {
             b_speed
                 .cmp(&a_speed)
                 .then_with(|| b.rule.is_some().cmp(&a.rule.is_some()))
+                .then_with(|| b.last_active_unix_ms.cmp(&a.last_active_unix_ms))
                 .then_with(|| {
                     (b.session_rx_bytes.saturating_add(b.session_tx_bytes))
                         .cmp(&(a.session_rx_bytes.saturating_add(a.session_tx_bytes)))
@@ -225,9 +266,8 @@ impl MonitorState {
                 .then_with(|| a.name.cmp(&b.name))
         });
 
-        if list.len() > 50 {
-            list.retain(|e| e.rule.is_some() || e.rx_bps > 0 || e.tx_bps > 0);
-            list.truncate(50);
+        if list.len() > MAX_SNAPSHOT_APPS {
+            list.truncate(MAX_SNAPSHOT_APPS);
         }
 
         DaemonSnapshot {
@@ -423,4 +463,110 @@ pub fn spawn_nettop_collector(
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::AppRule;
+
+    fn make_ident(name: &str) -> AppIdentity {
+        AppIdentity {
+            app_id: format!("bin:{name}"),
+            name: name.to_string(),
+            bundle_path: None,
+        }
+    }
+
+    #[test]
+    fn snapshot_retains_lru_idle_apps_past_50_limit() {
+        let mut monitor = MonitorState::new();
+        let mut shaper = ShaperEngine::new(true);
+        let now = Instant::now();
+
+        for i in 0..60u64 {
+            let id = format!("bin:idle_{i:02}");
+            monitor.apps.insert(
+                id.clone(),
+                AppCounters {
+                    identity: make_ident(&format!("idle_{i:02}")),
+                    rx_bps: 0,
+                    tx_bps: 0,
+                    session_rx_bytes: 1000,
+                    session_tx_bytes: 0,
+                    pids: vec![100 + i as i32],
+                    last_seen: now,
+                    last_active_unix_ms: 1_000_000 + i * 100,
+                },
+            );
+        }
+
+        // Two live apps and one ruled idle app
+        monitor.apps.insert(
+            "bin:live_fast".to_string(),
+            AppCounters {
+                identity: make_ident("live_fast"),
+                rx_bps: 5000,
+                tx_bps: 0,
+                session_rx_bytes: 5000,
+                session_tx_bytes: 0,
+                pids: vec![1],
+                last_seen: now,
+                last_active_unix_ms: 500,
+            },
+        );
+        monitor.apps.insert(
+            "bin:live_slow".to_string(),
+            AppCounters {
+                identity: make_ident("live_slow"),
+                rx_bps: 1000,
+                tx_bps: 0,
+                session_rx_bytes: 1000,
+                session_tx_bytes: 0,
+                pids: vec![2],
+                last_seen: now,
+                last_active_unix_ms: 500,
+            },
+        );
+        shaper.set_rule(AppRule {
+            app_id: "bin:idle_00".to_string(),
+            download_limit_bps: Some(100_000),
+            upload_limit_bps: None,
+            blocked: false,
+        });
+
+        let snap = monitor.to_snapshot(&shaper);
+        assert_eq!(snap.apps.len(), MAX_SNAPSHOT_APPS);
+        assert_eq!(snap.apps[0].app_id, "bin:live_fast");
+        assert_eq!(snap.apps[1].app_id, "bin:live_slow");
+        assert_eq!(snap.apps[2].app_id, "bin:idle_00");
+        // Remaining idle slots are sorted by last_active_unix_ms descending (idle_59 .. idle_13)
+        assert_eq!(snap.apps[3].app_id, "bin:idle_59");
+        assert_eq!(snap.apps[4].app_id, "bin:idle_58");
+        assert_eq!(snap.apps[49].app_id, "bin:idle_13");
+    }
+
+    #[test]
+    fn zero_byte_sample_does_not_refresh_lru() {
+        let mut monitor = MonitorState::new();
+        let mut first = HashMap::new();
+        first.insert("bin:app".to_string(), (make_ident("app"), 128, 0, vec![42]));
+        monitor.apply_nettop_sample(first, 1.0);
+        let t1 = monitor.apps["bin:app"].last_active_unix_ms;
+        assert!(t1 > 0);
+
+        std::thread::sleep(Duration::from_millis(5));
+
+        let mut zero_sample = HashMap::new();
+        zero_sample.insert("bin:app".to_string(), (make_ident("app"), 0, 0, vec![42]));
+        monitor.apply_nettop_sample(zero_sample, 1.0);
+        assert_eq!(monitor.apps["bin:app"].last_active_unix_ms, t1);
+
+        std::thread::sleep(Duration::from_millis(5));
+
+        let mut second = HashMap::new();
+        second.insert("bin:app".to_string(), (make_ident("app"), 0, 64, vec![42]));
+        monitor.apply_nettop_sample(second, 1.0);
+        assert!(monitor.apps["bin:app"].last_active_unix_ms > t1);
+    }
 }

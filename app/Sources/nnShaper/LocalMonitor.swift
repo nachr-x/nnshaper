@@ -14,6 +14,7 @@ final class LocalMonitor: @unchecked Sendable {
         var sessionTx: UInt64 = 0
         var pids: [Int32] = []
         var lastSeen = Date()
+        var lastActiveUnixMs: UInt64 = 0
     }
 
     private let lock = NSLock()
@@ -88,16 +89,23 @@ final class LocalMonitor: @unchecked Sendable {
                     sessionTxBytes: $0.sessionTx,
                     pids: $0.pids,
                     activePortsCount: 0,
-                    rule: nil
+                    rule: nil,
+                    lastActiveUnixMs: $0.lastActiveUnixMs
                 )
             }
             .sorted {
                 let lhs = $0.rxBps &+ $0.txBps
                 let rhs = $1.rxBps &+ $1.txBps
                 if lhs != rhs { return lhs > rhs }
-                return ($0.sessionRxBytes &+ $0.sessionTxBytes) > ($1.sessionRxBytes &+ $1.sessionTxBytes)
+                let lhsLru = $0.lastActiveUnixMs ?? 0
+                let rhsLru = $1.lastActiveUnixMs ?? 0
+                if lhsLru != rhsLru { return lhsLru > rhsLru }
+                let lhsSession = $0.sessionRxBytes &+ $0.sessionTxBytes
+                let rhsSession = $1.sessionRxBytes &+ $1.sessionTxBytes
+                if lhsSession != rhsSession { return lhsSession > rhsSession }
+                return $0.name < $1.name
             }
-            .prefix(40)
+            .prefix(50)
             .map { $0 }
 
         let snap = DaemonSnapshot(
@@ -272,6 +280,7 @@ final class LocalMonitor: @unchecked Sendable {
 
     private func applyBatch(_ batch: [String: (name: String, bundle: String?, rx: UInt64, tx: UInt64, pids: [Int32])], elapsed: Double) {
         let now = Date()
+        let nowMs = UInt64(max(0, now.timeIntervalSince1970 * 1000))
         let scale = 1.0 / elapsed
 
         lock.lock()
@@ -286,6 +295,9 @@ final class LocalMonitor: @unchecked Sendable {
             counter.txBps = UInt64(Double(item.tx) * scale)
             counter.sessionRx &+= item.rx
             counter.sessionTx &+= item.tx
+            if item.rx > 0 || item.tx > 0 {
+                counter.lastActiveUnixMs = nowMs
+            }
             if !item.pids.isEmpty {
                 counter.pids = item.pids
             }
