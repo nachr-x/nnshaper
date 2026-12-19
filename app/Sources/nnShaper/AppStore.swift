@@ -337,10 +337,6 @@ final class AppStore: ObservableObject {
             let rhsSpeed = displayRxBps(for: rhs) &+ displayTxBps(for: rhs)
             if lhsSpeed != rhsSpeed { return lhsSpeed > rhsSpeed }
 
-            let lhsHasRule = lhs.rule != nil
-            let rhsHasRule = rhs.rule != nil
-            if lhsHasRule != rhsHasRule { return lhsHasRule && !rhsHasRule }
-
             let lhsLru = lastActiveTimestamp(for: lhs)
             let rhsLru = lastActiveTimestamp(for: rhs)
             if lhsLru != rhsLru { return lhsLru > rhsLru }
@@ -354,13 +350,14 @@ final class AppStore: ObservableObject {
     }
 
     private func computeVisibleActiveIds(from ordered: [AppTrafficEntry]) -> [String] {
-        let priorityCount = ordered.filter {
-            (displayRxBps(for: $0) &+ displayTxBps(for: $0)) > 0 || $0.rule != nil
+        let unblocked = ordered.filter { !$0.isBlocked }
+        let activeCount = unblocked.filter {
+            (displayRxBps(for: $0) &+ displayTxBps(for: $0)) > 0
         }.count
-        let targetCount = min(ordered.count, max(activeMinimumVisibleCount, priorityCount))
-        var ids = ordered.prefix(targetCount).map(\.appId)
+        let targetCount = min(unblocked.count, max(activeMinimumVisibleCount, activeCount))
+        var ids = unblocked.prefix(targetCount).map(\.appId)
         if let expanded = expandedAppId,
-           ordered.contains(where: { $0.appId == expanded }),
+           unblocked.contains(where: { $0.appId == expanded }),
            !ids.contains(expanded) {
             ids.append(expanded)
         }
@@ -382,7 +379,9 @@ final class AppStore: ObservableObject {
             && !isSortGraceFrozen
             && Date().timeIntervalSince(lastReorderTime) >= 2.0
 
-        if force || orderedAppIds.isEmpty || visibleActiveAppIds.isEmpty || passiveDue {
+        let needsInitialVisible = visibleActiveAppIds.isEmpty && snapshot.apps.contains(where: { !$0.isBlocked })
+
+        if force || orderedAppIds.isEmpty || needsInitialVisible || passiveDue {
             let sorted = sortAppsByMetrics(snapshot.apps)
             let next = sorted.map(\.appId)
             if orderedAppIds != next {
@@ -428,7 +427,7 @@ final class AppStore: ObservableObject {
             visibleSeen.insert(expanded)
         }
         if mergedVisible.count < activeMinimumVisibleCount {
-            for id in merged where !visibleSeen.contains(id) {
+            for id in merged where !visibleSeen.contains(id) && byId[id]?.isBlocked != true {
                 mergedVisible.append(id)
                 visibleSeen.insert(id)
                 if mergedVisible.count >= activeMinimumVisibleCount {
@@ -446,10 +445,7 @@ final class AppStore: ObservableObject {
         let byId = Dictionary(uniqueKeysWithValues: snapshot.apps.map { ($0.appId, $0) })
 
         if selectedFilter == .active && query.isEmpty {
-            let activeOrdered = visibleActiveAppIds.compactMap { byId[$0] }
-            if !activeOrdered.isEmpty {
-                return activeOrdered
-            }
+            return visibleActiveAppIds.compactMap { byId[$0] }
         }
 
         let ordered = orderedAppIds.compactMap { byId[$0] }
