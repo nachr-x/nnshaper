@@ -3,6 +3,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+VERSION="${VERSION:-$(sed -n 's/^version = "\([^"]*\)"/\1/p' "${ROOT_DIR}/daemon/Cargo.toml" | head -n 1)}"
+VERSION="${VERSION:-0.1.0}"
 
 APP_BIN_DIR="$(cd "${ROOT_DIR}/app" && swift build -c release --show-bin-path)"
 APP_BIN="${APP_BIN_DIR}/nnShaper"
@@ -35,7 +37,7 @@ chmod 0755 "${BUNDLE_DIR}/Contents/MacOS/nnShaper" \
   "${BUNDLE_DIR}/Contents/Resources/install-daemon.sh" \
   "${BUNDLE_DIR}/Contents/Resources/uninstall-daemon.sh"
 
-cat > "${BUNDLE_DIR}/Contents/Info.plist" <<'EOF'
+cat > "${BUNDLE_DIR}/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -57,7 +59,7 @@ cat > "${BUNDLE_DIR}/Contents/Info.plist" <<'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>${VERSION}</string>
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
@@ -70,6 +72,8 @@ cat > "${BUNDLE_DIR}/Contents/Info.plist" <<'EOF'
 </plist>
 EOF
 
-codesign --force --deep --sign - "${BUNDLE_DIR}" >/dev/null 2>&1 || true
+codesign --force --sign - "${BUNDLE_DIR}/Contents/Resources/nnshaperd"
+codesign --force --sign - "${BUNDLE_DIR}/Contents/MacOS/nnShaper"
+codesign --force --sign - "${BUNDLE_DIR}"
 
 echo "Bundled ${BUNDLE_DIR}"

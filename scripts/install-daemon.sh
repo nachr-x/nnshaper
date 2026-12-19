@@ -34,6 +34,7 @@ done
 
 mkdir -p /usr/local/bin
 install -m 0755 -o root -g wheel "${DAEMON_SRC}" "${BIN_DEST}"
+xattr -d com.apple.quarantine "${BIN_DEST}" >/dev/null 2>&1 || true
 
 mkdir -p "${STATE_DIR}"
 chown root:wheel "${STATE_DIR}"

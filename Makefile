@@ -1,4 +1,4 @@
-.PHONY: all daemon app icon bundle test install-daemon uninstall-daemon clean
+.PHONY: all daemon app icon bundle dmg test install-daemon uninstall-daemon clean
 
 all: bundle
 
@@ -13,6 +13,9 @@ icon:
 
 bundle: daemon app
 	bash scripts/bundle-app.sh
+
+dmg: bundle
+	bash scripts/package-dmg.sh
 
 test:
 	cd daemon && cargo test

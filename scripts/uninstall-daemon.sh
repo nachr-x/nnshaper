@@ -11,7 +11,8 @@ BIN_DEST="/usr/local/bin/nnshaperd"
 STATE_DIR="/Library/Application Support/nnShaper"
 
 launchctl bootout system/dev.nachr.nnshaperd >/dev/null 2>&1 || true
-rm -f "${PLIST_PATH}" "${BIN_DEST}" /var/run/nnshaper.sock
+/sbin/pfctl -a com.apple/nnshaper -F all >/dev/null 2>&1 || true
+rm -f "${PLIST_PATH}" "${BIN_DEST}" /var/run/nnshaper.sock /var/log/nnshaperd.log
 rm -rf "${STATE_DIR}"
 
 echo "nnshaperd uninstalled and persisted rules cleared."

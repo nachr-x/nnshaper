@@ -90,7 +90,7 @@ flowchart TB
 | [daemon/src/protocol.rs](file:///Users/nachr-dev/pj/nnMonitor/daemon/src/protocol.rs) | Unix Socket NDJSON 请求/响应及快照数据结构定义 |
 | [daemon/src/server.rs](file:///Users/nachr-dev/pj/nnMonitor/daemon/src/server.rs) | 非阻塞 `UnixListener` 接收端、每连接独立线程调度与 JSON-RPC 分发 |
 | [app/Sources/nnShaper/](file:///Users/nachr-dev/pj/nnMonitor/app/Sources/nnShaper) | 原生 SwiftUI + AppKit 菜单栏客户端（`NSStatusItem`、`NSPopover`、Settings `NSWindow`、`AppStore`、`DaemonClient`、`LocalMonitor`） |
-| [scripts/](file:///Users/nachr-dev/pj/nnMonitor/scripts) | `make-icns.sh`（图标转换）、`bundle-app.sh`（`.app` 打包与 ad-hoc 签名）、`install-daemon.sh` / `uninstall-daemon.sh` |
+| [scripts/](file:///Users/nachr-dev/pj/nnMonitor/scripts) | `bundle-app.sh`（`.app` 打包与签名）、`package-dmg.sh`（`arm64` DMG 打包）、`make-icns.sh`（图标转换）、`install-daemon.sh` / `uninstall-daemon.sh`（详见 [BUILD.md](BUILD.md)） |
 | [assets/](file:///Users/nachr-dev/pj/nnMonitor/assets) | 已合成的 1024×1024 HIG 圆角矩形图标 `AppIcon.png` 与全尺寸 `AppIcon.icns` |
 
 ---
