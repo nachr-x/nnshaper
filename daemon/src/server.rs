@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::config::StateStore;
 use crate::ffi;
 use crate::monitor::MonitorState;
 use crate::protocol::{AppRule, Request, Response};
@@ -16,6 +17,7 @@ pub fn run_unix_server(
     socket_path: &str,
     monitor: Arc<Mutex<MonitorState>>,
     shaper: Arc<Mutex<ShaperEngine>>,
+    state_store: Arc<StateStore>,
     running: Arc<AtomicBool>,
 ) -> std::io::Result<()> {
     let path = Path::new(socket_path);
@@ -39,8 +41,9 @@ pub fn run_unix_server(
                 let _ = stream.set_nonblocking(false);
                 let mon = Arc::clone(&monitor);
                 let shp = Arc::clone(&shaper);
+                let store = Arc::clone(&state_store);
                 std::thread::spawn(move || {
-                    handle_client(stream, mon, shp);
+                    handle_client(stream, mon, shp, store);
                 });
             }
             Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
@@ -60,6 +63,7 @@ fn handle_client(
     stream: UnixStream,
     monitor: Arc<Mutex<MonitorState>>,
     shaper: Arc<Mutex<ShaperEngine>>,
+    state_store: Arc<StateStore>,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
@@ -80,7 +84,7 @@ fn handle_client(
                     continue;
                 }
                 let resp = match serde_json::from_str::<Request>(trimmed) {
-                    Ok(req) => dispatch_request(req, &monitor, &shaper),
+                    Ok(req) => dispatch_request(req, &monitor, &shaper, &state_store),
                     Err(e) => Response::err(format!("invalid json: {e}")),
                 };
                 if let Ok(json) = serde_json::to_string(&resp) {
@@ -100,6 +104,7 @@ fn dispatch_request(
     req: Request,
     monitor: &Arc<Mutex<MonitorState>>,
     shaper: &Arc<Mutex<ShaperEngine>>,
+    state_store: &Arc<StateStore>,
 ) -> Response {
     match req {
         Request::Ping => {
@@ -139,7 +144,7 @@ fn dispatch_request(
             upload_limit_bps,
             blocked,
         } => {
-            let pids_map = monitor
+            let updated = monitor
                 .lock()
                 .ok()
                 .and_then(|m| shaper.lock().ok().map(|s| (m, s)))
@@ -153,34 +158,53 @@ fn dispatch_request(
                     let pids = m.pids_for_rules(&s);
                     s.sync(&pids);
                     true
-                });
+                })
+                .unwrap_or(false);
 
-            if pids_map.unwrap_or(false) {
+            if updated {
+                state_store.persist_latest(shaper);
                 Response::ok_simple()
             } else {
                 Response::err("failed to update rule")
             }
         }
         Request::ResetAll => {
-            if let Ok(mut shp) = shaper.lock() {
+            let reset_ok = if let Ok(mut shp) = shaper.lock() {
                 shp.reset_all();
                 let empty = std::collections::HashMap::new();
                 shp.sync(&empty);
+                true
+            } else {
+                false
+            };
+
+            if reset_ok {
+                state_store.persist_latest(shaper);
                 Response::ok_simple()
             } else {
                 Response::err("shaper lock poisoned")
             }
         }
         Request::SetEnabled { enabled } => {
-            if let Ok(mon) = monitor.lock() {
+            let enabled_ok = if let Ok(mon) = monitor.lock() {
                 if let Ok(mut shp) = shaper.lock() {
                     shp.set_enabled(enabled);
                     let pids = mon.pids_for_rules(&shp);
                     shp.sync(&pids);
-                    return Response::ok_simple();
+                    true
+                } else {
+                    false
                 }
+            } else {
+                false
+            };
+
+            if enabled_ok {
+                state_store.persist_latest(shaper);
+                Response::ok_simple()
+            } else {
+                Response::err("failed to update enabled state")
             }
-            Response::err("failed to update enabled state")
         }
     }
 }

@@ -21,6 +21,7 @@ fi
 
 PLIST_PATH="/Library/LaunchDaemons/dev.nachr.nnshaperd.plist"
 BIN_DEST="/usr/local/bin/nnshaperd"
+STATE_DIR="/Library/Application Support/nnShaper"
 
 # Unload any existing service first and wait for launchd teardown (bootout is async)
 launchctl bootout system/dev.nachr.nnshaperd >/dev/null 2>&1 || true
@@ -33,6 +34,10 @@ done
 
 mkdir -p /usr/local/bin
 install -m 0755 -o root -g wheel "${DAEMON_SRC}" "${BIN_DEST}"
+
+mkdir -p "${STATE_DIR}"
+chown root:wheel "${STATE_DIR}"
+chmod 0755 "${STATE_DIR}"
 
 cat > "${PLIST_PATH}" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>

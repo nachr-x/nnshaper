@@ -1,3 +1,4 @@
+mod config;
 mod ffi;
 mod monitor;
 mod process;
@@ -6,6 +7,7 @@ mod server;
 mod shaper;
 
 use std::env;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -30,6 +32,7 @@ extern "C" {
 
 fn main() {
     let mut socket_path = DEFAULT_SOCKET_PATH.to_string();
+    let mut state_path_arg: Option<PathBuf> = None;
     let mut no_pf = false;
 
     let mut args = env::args().skip(1);
@@ -40,12 +43,17 @@ fn main() {
                     socket_path = val;
                 }
             }
+            "--state" => {
+                if let Some(val) = args.next() {
+                    state_path_arg = Some(PathBuf::from(val));
+                }
+            }
             "--no-pf" => {
                 no_pf = true;
             }
             "--help" | "-h" => {
                 println!(
-                    "nnshaperd {}\nUsage: nnshaperd [--socket <path>] [--no-pf]",
+                    "nnshaperd {}\nUsage: nnshaperd [--socket <path>] [--state <path>] [--no-pf]",
                     env!("CARGO_PKG_VERSION")
                 );
                 return;
@@ -71,13 +79,32 @@ fn main() {
         running_watcher.store(false, Ordering::Relaxed);
     });
 
+    let state_path = if let Some(explicit) = state_path_arg {
+        Some(explicit)
+    } else if no_pf {
+        None
+    } else {
+        Some(PathBuf::from(config::DEFAULT_STATE_PATH))
+    };
+    let state_store = Arc::new(config::StateStore::new(state_path));
+
     let monitor = Arc::new(Mutex::new(MonitorState::new()));
     let shaper = Arc::new(Mutex::new(ShaperEngine::new(no_pf)));
+    if let Some(persisted) = state_store.load() {
+        if let Ok(mut eng) = shaper.lock() {
+            eng.apply_persisted_state(persisted);
+        }
+    }
+    let initial_pids = process::snapshot_running_app_pids();
+    if let Ok(mut mon) = monitor.lock() {
+        mon.update_running_pids(initial_pids);
+    }
 
     eprintln!(
-        "nnshaperd starting (socket={}, shaper_available={})",
+        "nnshaperd starting (socket={}, shaper_available={}, state={})",
         socket_path,
-        shaper.lock().map(|s| s.available).unwrap_or(false)
+        shaper.lock().map(|s| s.available).unwrap_or(false),
+        state_store.path_display()
     );
 
     let nettop_pid = Arc::new(AtomicI32::new(0));
@@ -111,6 +138,7 @@ fn main() {
         &socket_path,
         Arc::clone(&monitor),
         Arc::clone(&shaper),
+        Arc::clone(&state_store),
         Arc::clone(&running),
     ) {
         eprintln!("nnshaperd unix server error: {err}");

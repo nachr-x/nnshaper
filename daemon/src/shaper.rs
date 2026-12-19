@@ -2,6 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
+use crate::config::{PersistedState, STATE_SCHEMA_VERSION};
 use crate::ffi;
 use crate::protocol::AppRule;
 
@@ -61,12 +62,33 @@ impl ShaperEngine {
     }
 
     pub fn set_rule(&mut self, mut rule: AppRule) {
+        if rule.app_id.trim().is_empty() {
+            return;
+        }
         rule.download_limit_bps = rule.download_limit_bps.map(|v| v.min(MAX_LIMIT_BPS));
         rule.upload_limit_bps = rule.upload_limit_bps.map(|v| v.min(MAX_LIMIT_BPS));
         if !rule.blocked && rule.download_limit_bps.is_none() && rule.upload_limit_bps.is_none() {
             self.rules.remove(&rule.app_id);
         } else {
             self.rules.insert(rule.app_id.clone(), rule);
+        }
+    }
+
+    pub fn export_state(&self) -> PersistedState {
+        let mut rules: Vec<AppRule> = self.rules.values().cloned().collect();
+        rules.sort_by(|a, b| a.app_id.cmp(&b.app_id));
+        PersistedState {
+            version: STATE_SCHEMA_VERSION,
+            enabled: self.enabled,
+            rules,
+        }
+    }
+
+    pub fn apply_persisted_state(&mut self, state: PersistedState) {
+        self.enabled = state.enabled;
+        self.rules.clear();
+        for rule in state.rules {
+            self.set_rule(rule);
         }
     }
 

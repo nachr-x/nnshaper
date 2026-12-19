@@ -8,8 +8,10 @@ fi
 
 PLIST_PATH="/Library/LaunchDaemons/dev.nachr.nnshaperd.plist"
 BIN_DEST="/usr/local/bin/nnshaperd"
+STATE_DIR="/Library/Application Support/nnShaper"
 
 launchctl bootout system/dev.nachr.nnshaperd >/dev/null 2>&1 || true
 rm -f "${PLIST_PATH}" "${BIN_DEST}" /var/run/nnshaper.sock
+rm -rf "${STATE_DIR}"
 
-echo "nnshaperd uninstalled."
+echo "nnshaperd uninstalled and persisted rules cleared."
