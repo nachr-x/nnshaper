@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -21,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var settingsWindow: NSWindow?
     private var eventMonitor: Any?
     private var isPresentingOpenPanel = false
+    private var statusCancellables: Set<AnyCancellable> = []
+    private var lastMenuBarKey: MenuBarImageRenderer.RenderKey?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         store.onOpenSettings = { [weak self] in
@@ -73,25 +76,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         guard let button = item.button else { return }
 
-        let hosting = NSHostingView(rootView: MenuBarView(store: store))
-        hosting.sizingOptions = [.intrinsicContentSize]
-        hosting.translatesAutoresizingMaskIntoConstraints = false
-        hosting.setContentHuggingPriority(.required, for: .horizontal)
-        hosting.setContentCompressionResistancePriority(.required, for: .horizontal)
-        button.addSubview(hosting)
-
-        NSLayoutConstraint.activate([
-            hosting.leadingAnchor.constraint(equalTo: button.leadingAnchor),
-            hosting.trailingAnchor.constraint(equalTo: button.trailingAnchor),
-            hosting.topAnchor.constraint(equalTo: button.topAnchor),
-            hosting.bottomAnchor.constraint(equalTo: button.bottomAnchor),
-            hosting.widthAnchor.constraint(greaterThanOrEqualToConstant: 68),
-            hosting.heightAnchor.constraint(equalToConstant: 22),
-        ])
-
+        button.imagePosition = .imageOnly
         button.action = #selector(togglePopover(_:))
         button.target = self
         statusItem = item
+
+        updateStatusItemImage(
+            txBps: store.menuBarTxBps,
+            rxBps: store.menuBarRxBps,
+            unit: store.speedUnit,
+            threshold: store.menuBarNoiseThreshold,
+            force: true
+        )
+
+        Publishers.CombineLatest4(
+            store.$menuBarTxBps,
+            store.$menuBarRxBps,
+            store.$speedUnit,
+            store.$menuBarNoiseThreshold
+        )
+        .sink { [weak self] txBps, rxBps, unit, threshold in
+            self?.updateStatusItemImage(
+                txBps: txBps,
+                rxBps: rxBps,
+                unit: unit,
+                threshold: threshold,
+                force: false
+            )
+        }
+        .store(in: &statusCancellables)
+    }
+
+    private func updateStatusItemImage(
+        txBps: UInt64,
+        rxBps: UInt64,
+        unit: SpeedUnit,
+        threshold: MenuBarNoiseThreshold,
+        force: Bool
+    ) {
+        let key = MenuBarImageRenderer.RenderKey(
+            txText: SpeedFormatter.formatMenuBarRate(txBps, unit: unit, threshold: threshold),
+            rxText: SpeedFormatter.formatMenuBarRate(rxBps, unit: unit, threshold: threshold),
+            txIdle: txBps == 0,
+            rxIdle: rxBps == 0
+        )
+        if !force && key == lastMenuBarKey {
+            return
+        }
+        lastMenuBarKey = key
+        statusItem?.button?.image = MenuBarImageRenderer.render(key: key)
     }
 
     private func setupPopover() {

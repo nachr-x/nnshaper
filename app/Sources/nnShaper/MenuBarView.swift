@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct DualArrowMark: View {
@@ -40,41 +41,99 @@ struct DualArrowMark: View {
     }
 }
 
-struct MenuBarView: View {
-    @ObservedObject var store: AppStore
+enum MenuBarImageRenderer {
+    struct RenderKey: Equatable {
+        let txText: String
+        let rxText: String
+        let txIdle: Bool
+        let rxIdle: Bool
+    }
 
-    var body: some View {
-        HStack(spacing: 2.5) {
-            VStack(spacing: 0) {
-                arrowIcon("arrow.up", isIdle: store.menuBarTxBps == 0)
-                arrowIcon("arrow.down", isIdle: store.menuBarRxBps == 0)
+    private static let height: CGFloat = 22.0
+    private static let hPad: CGFloat = 2.0
+    private static let arrowColWidth: CGFloat = 7.0
+    private static let gap: CGFloat = 2.5
+    private static let minTextColWidth: CGFloat = 50.0
+    private static let topCenterY: CGFloat = 6.0
+    private static let bottomCenterY: CGFloat = 16.0
+
+    private static let font = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium)
+    private static let symbolConfig = NSImage.SymbolConfiguration(pointSize: 7.0, weight: .semibold)
+    private static let upArrow = NSImage(systemSymbolName: "arrow.up", accessibilityDescription: "Upload")?
+        .withSymbolConfiguration(symbolConfig)
+    private static let downArrow = NSImage(systemSymbolName: "arrow.down", accessibilityDescription: "Download")?
+        .withSymbolConfiguration(symbolConfig)
+
+    static func render(key: RenderKey) -> NSImage {
+        let txAttr = NSAttributedString(
+            string: key.txText,
+            attributes: [
+                .font: font,
+                .foregroundColor: NSColor.black.withAlphaComponent(key.txIdle ? 0.72 : 1.0),
+            ]
+        )
+        let rxAttr = NSAttributedString(
+            string: key.rxText,
+            attributes: [
+                .font: font,
+                .foregroundColor: NSColor.black.withAlphaComponent(key.rxIdle ? 0.72 : 1.0),
+            ]
+        )
+
+        let txSize = txAttr.size()
+        let rxSize = rxAttr.size()
+        let textColWidth = ceil(max(minTextColWidth, max(txSize.width, rxSize.width)))
+        let totalWidth = ceil(hPad + arrowColWidth + gap + textColWidth + hPad)
+        let textX = hPad + arrowColWidth + gap
+
+        let image = NSImage(size: NSSize(width: totalWidth, height: height), flipped: true) { _ in
+            if let symbol = upArrow {
+                let symSize = symbol.size
+                let rect = NSRect(
+                    x: hPad + (arrowColWidth - symSize.width) / 2.0,
+                    y: topCenterY - symSize.height / 2.0,
+                    width: symSize.width,
+                    height: symSize.height
+                )
+                symbol.draw(
+                    in: rect,
+                    from: .zero,
+                    operation: .sourceOver,
+                    fraction: key.txIdle ? 0.45 : 0.65,
+                    respectFlipped: true,
+                    hints: nil
+                )
             }
 
-            VStack(alignment: .trailing, spacing: 0) {
-                rateText(store.menuBarTxBps)
-                rateText(store.menuBarRxBps)
+            if let symbol = downArrow {
+                let symSize = symbol.size
+                let rect = NSRect(
+                    x: hPad + (arrowColWidth - symSize.width) / 2.0,
+                    y: bottomCenterY - symSize.height / 2.0,
+                    width: symSize.width,
+                    height: symSize.height
+                )
+                symbol.draw(
+                    in: rect,
+                    from: .zero,
+                    operation: .sourceOver,
+                    fraction: key.rxIdle ? 0.45 : 0.65,
+                    respectFlipped: true,
+                    hints: nil
+                )
             }
+
+            txAttr.draw(at: NSPoint(
+                x: textX + textColWidth - txSize.width,
+                y: topCenterY - txSize.height / 2.0
+            ))
+            rxAttr.draw(at: NSPoint(
+                x: textX + textColWidth - rxSize.width,
+                y: bottomCenterY - rxSize.height / 2.0
+            ))
+            return true
         }
-        .padding(.horizontal, 4)
-        .frame(height: 22)
-        .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private func arrowIcon(_ symbol: String, isIdle: Bool) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 7, weight: .semibold))
-            .foregroundColor(Color.primary.opacity(isIdle ? 0.45 : 0.65))
-            .frame(width: 7, height: 10, alignment: .center)
-    }
-
-    private func rateText(_ rate: UInt64) -> some View {
-        let isIdle = (rate == 0)
-        return Text(SpeedFormatter.formatMenuBarRate(rate, unit: store.speedUnit, threshold: store.menuBarNoiseThreshold))
-            .font(.system(size: 9.5, weight: .medium))
-            .monospacedDigit()
-            .foregroundColor(Color.primary.opacity(isIdle ? 0.72 : 1.0))
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            .frame(minWidth: 50, minHeight: 10, maxHeight: 10, alignment: .trailing)
+        image.isTemplate = true
+        return image
     }
 }
