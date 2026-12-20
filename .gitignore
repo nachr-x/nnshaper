@@ -9,3 +9,6 @@ app/.swiftpm/
 .swiftpm/
 *.xcodeproj/
 *.xcworkspace/
+
+# Local design drafts
+design/
