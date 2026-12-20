@@ -40,6 +40,12 @@ final class AppStore: ObservableObject {
     }
     @Published var customLimitInput: String = ""
     @Published var customLimitUnit: CustomInputUnit = .kilo
+    @Published var appLanguage: AppLanguage {
+        didSet {
+            UserDefaults.standard.set(appLanguage.rawValue, forKey: "nnshaper.language")
+        }
+    }
+    var lang: ResolvedLanguage { appLanguage.resolved }
     @Published var speedUnit: SpeedUnit {
         didSet {
             UserDefaults.standard.set(speedUnit.rawValue, forKey: "nnshaper.speedUnit")
@@ -53,13 +59,20 @@ final class AppStore: ObservableObject {
         }
     }
     @Published var launchAtLogin: Bool = false
+    @Published var launchAtLoginError: String?
     @Published var isManagingDaemon: Bool = false
-    @Published var daemonActionMessage: String?
+    @Published var daemonActionMessage: DaemonActionMessage?
     @Published var isPopoverPinned: Bool = false
     @Published var maxAppListHeight: CGFloat = 380
 
     var onOpenSettings: (() -> Void)?
     var onPinStateChanged: ((Bool) -> Void)?
+
+    private static let launchAgentLabel = "dev.nachr.nnshaper"
+    private var launchAgentURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents/\(Self.launchAgentLabel).plist")
+    }
 
     private let activeMinimumVisibleCount = 7
     private let daemonClient = DaemonClient()
@@ -79,6 +92,8 @@ final class AppStore: ObservableObject {
     private var scrollFocusCounter: Int = 0
 
     init() {
+        let savedLanguage = UserDefaults.standard.string(forKey: "nnshaper.language")
+        self.appLanguage = AppLanguage(rawValue: savedLanguage ?? "") ?? .system
         let savedUnit = UserDefaults.standard.string(forKey: "nnshaper.speedUnit")
         self.speedUnit = SpeedUnit(rawValue: savedUnit ?? "") ?? .bytesPerSec
         if let savedThreshold = UserDefaults.standard.object(forKey: "nnshaper.menuBarNoiseThreshold") as? NSNumber,
@@ -87,7 +102,7 @@ final class AppStore: ObservableObject {
         } else {
             self.menuBarNoiseThreshold = .kb1
         }
-        self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        self.launchAtLogin = FileManager.default.fileExists(atPath: launchAgentURL.path)
     }
 
     func start() {
@@ -561,7 +576,7 @@ final class AppStore: ObservableObject {
 
     func setRule(appId: String, downloadLimitBps: UInt64?, uploadLimitBps: UInt64?, blocked: Bool) {
         guard isDaemonConnected else {
-            daemonActionMessage = "Install the background kernel shaper daemon in Settings to apply throttling or blocking."
+            daemonActionMessage = .requiresDaemon
             onOpenSettings?()
             return
         }
@@ -613,30 +628,57 @@ final class AppStore: ObservableObject {
     }
 
     func toggleLaunchAtLogin() {
+        launchAtLoginError = nil
+        let fm = FileManager.default
+        let plistURL = launchAgentURL
         do {
             if launchAtLogin {
-                try SMAppService.mainApp.unregister()
+                if fm.fileExists(atPath: plistURL.path) {
+                    try fm.removeItem(at: plistURL)
+                }
+                try? SMAppService.mainApp.unregister()
                 launchAtLogin = false
             } else {
-                try SMAppService.mainApp.register()
+                guard let executablePath = Bundle.main.executablePath ?? ProcessInfo.processInfo.arguments.first,
+                      !executablePath.isEmpty else {
+                    throw NSError(
+                        domain: Self.launchAgentLabel,
+                        code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: "Executable path not found"]
+                    )
+                }
+                let launchAgentsDir = plistURL.deletingLastPathComponent()
+                try fm.createDirectory(at: launchAgentsDir, withIntermediateDirectories: true)
+                let plist: [String: Any] = [
+                    "Label": Self.launchAgentLabel,
+                    "ProgramArguments": [executablePath],
+                    "RunAtLoad": true,
+                    "KeepAlive": false,
+                    "LimitLoadToSessionType": "Aqua",
+                    "ProcessType": "Interactive",
+                ]
+                let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+                try data.write(to: plistURL, options: .atomic)
+                try? SMAppService.mainApp.unregister()
                 launchAtLogin = true
             }
         } catch {
-            daemonActionMessage = "Launch at Login update failed: \(error.localizedDescription)"
+            launchAtLoginError = error.localizedDescription
+            launchAtLogin = fm.fileExists(atPath: plistURL.path)
         }
     }
 
     func installDaemon() {
-        runPrivilegedResourceScript(named: "install-daemon.sh", actionLabel: "installed & started")
+        runPrivilegedResourceScript(named: "install-daemon.sh", successMessage: .daemonInstalled)
     }
 
     func uninstallDaemon() {
-        runPrivilegedResourceScript(named: "uninstall-daemon.sh", actionLabel: "uninstalled")
+        runPrivilegedResourceScript(named: "uninstall-daemon.sh", successMessage: .daemonUninstalled)
     }
 
-    private func runPrivilegedResourceScript(named scriptName: String, actionLabel: String) {
+    private func runPrivilegedResourceScript(named scriptName: String, successMessage: DaemonActionMessage) {
         guard let scriptPath = resolveResourceScriptPath(named: scriptName) else {
-            daemonActionMessage = "Could not locate \(scriptName). Run via bundled nnShaper.app or project directory."
+            daemonActionMessage = .scriptNotFound(scriptName)
             return
         }
 
@@ -654,19 +696,23 @@ final class AppStore: ObservableObject {
             let errPipe = Pipe()
             proc.standardError = errPipe
 
-            var resultMessage: String?
+            var resultMessage: DaemonActionMessage?
             do {
                 try proc.run()
                 proc.waitUntilExit()
                 if proc.terminationStatus == 0 {
-                    resultMessage = "nnshaperd \(actionLabel) successfully."
+                    resultMessage = successMessage
                 } else {
                     let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-                    let errStr = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Canceled or failed"
-                    resultMessage = errStr
+                    let errStr = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if errStr.contains("(-128)") || errStr.localizedCaseInsensitiveContains("user canceled") {
+                        resultMessage = nil
+                    } else {
+                        resultMessage = errStr.isEmpty ? .canceledOrFailed : .raw(errStr)
+                    }
                 }
             } catch {
-                resultMessage = error.localizedDescription
+                resultMessage = .raw(error.localizedDescription)
             }
 
             DispatchQueue.main.async {

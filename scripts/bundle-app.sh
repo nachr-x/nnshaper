@@ -22,7 +22,10 @@ if [[ ! -x "${DAEMON_BIN}" ]]; then
 fi
 
 rm -rf "${BUNDLE_DIR}"
-mkdir -p "${BUNDLE_DIR}/Contents/MacOS" "${BUNDLE_DIR}/Contents/Resources"
+mkdir -p "${BUNDLE_DIR}/Contents/MacOS" \
+  "${BUNDLE_DIR}/Contents/Resources" \
+  "${BUNDLE_DIR}/Contents/Resources/en.lproj" \
+  "${BUNDLE_DIR}/Contents/Resources/zh-Hans.lproj"
 
 cp "${APP_BIN}" "${BUNDLE_DIR}/Contents/MacOS/nnShaper"
 cp "${DAEMON_BIN}" "${BUNDLE_DIR}/Contents/Resources/nnshaperd"
@@ -44,6 +47,11 @@ cat > "${BUNDLE_DIR}/Contents/Info.plist" <<EOF
 <dict>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>zh-Hans</string>
+    </array>
     <key>CFBundleExecutable</key>
     <string>nnShaper</string>
     <key>CFBundleIconFile</key>

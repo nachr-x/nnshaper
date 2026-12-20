@@ -115,7 +115,7 @@ struct PopoverView: View {
                 .controlSize(.mini)
                 .labelsHidden()
                 .tint(Theme.emeraldGreen)
-                .help(store.isDaemonConnected ? "Enable / Pause Kernel Shaper" : "Install nnshaperd to enable shaping")
+                .help(store.isDaemonConnected ? L10n.helpToggleShaper(store.lang) : L10n.helpInstallDaemonForShaping(store.lang))
                 .padding(.trailing, 2)
 
                 // Pin Popover Toggle
@@ -137,7 +137,7 @@ struct PopoverView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(store.isPopoverPinned ? "Unpin Panel (Auto-hide on outside click)" : "Pin Panel (Keep open)")
+                .help(store.isPopoverPinned ? L10n.helpUnpinPanel(store.lang) : L10n.helpPinPanel(store.lang))
 
                 // Settings Gear
                 Button(action: onOpenSettings) {
@@ -148,7 +148,7 @@ struct PopoverView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Preferences & Daemon Setup")
+                .help(L10n.helpOpenSettings(store.lang))
             }
         }
         .padding(.horizontal, 16)
@@ -164,7 +164,7 @@ struct PopoverView: View {
                 Circle()
                     .fill(active ? Theme.emeraldGreen : Theme.outline)
                     .frame(width: 6, height: 6)
-                Text(active ? "Kernel Shaper Active" : "Shaper Paused")
+                Text(active ? L10n.statusShaperActive(store.lang) : L10n.statusShaperPaused(store.lang))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(active ? Theme.emeraldGreen : Theme.onSurfaceVariant)
             }
@@ -174,13 +174,13 @@ struct PopoverView: View {
                     Circle()
                         .fill(Theme.amberThrottle)
                         .frame(width: 6, height: 6)
-                    Text("Monitor Only · Enable Shaper")
+                    Text(L10n.statusMonitorOnly(store.lang))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(Theme.amberThrottle)
                 }
             }
             .buttonStyle(.plain)
-            .help("Click to install nnshaperd for per-app throttling & blocking")
+            .help(L10n.helpInstallDaemonDetail(store.lang))
         }
     }
 
@@ -190,7 +190,7 @@ struct PopoverView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
                         Circle().fill(Theme.electricBlue).frame(width: 6, height: 6)
-                        Text("Download")
+                        Text(L10n.download(store.lang))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundColor(Theme.onSurfaceVariant)
                     }
@@ -205,7 +205,7 @@ struct PopoverView: View {
                 VStack(alignment: .trailing, spacing: 2) {
                     HStack(spacing: 5) {
                         Circle().fill(Theme.emeraldGreen).frame(width: 6, height: 6)
-                        Text("Upload")
+                        Text(L10n.upload(store.lang))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundColor(Theme.onSurfaceVariant)
                     }
@@ -216,7 +216,7 @@ struct PopoverView: View {
                 }
             }
 
-            SparklineView(history: store.snapshot.history)
+            SparklineView(history: store.snapshot.history, lang: store.lang)
         }
         .padding(12)
         .background(Theme.surfaceContainer)
@@ -235,7 +235,7 @@ struct PopoverView: View {
                     Button {
                         store.selectedFilter = tab
                     } label: {
-                        Text(tab.rawValue)
+                        Text(tab.title(in: store.lang))
                             .font(.system(size: 11, weight: .medium))
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
@@ -262,7 +262,7 @@ struct PopoverView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11))
                     .foregroundColor(Theme.onSurfaceVariant)
-                TextField("Filter apps...", text: $store.searchText)
+                TextField(L10n.searchPlaceholder(store.lang), text: $store.searchText)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .foregroundColor(Theme.onSurface)
@@ -293,7 +293,7 @@ struct PopoverView: View {
             }
             .buttonStyle(.plain)
             .disabled(!canAddRule)
-            .help(canAddRule ? "Add app rule from Applications..." : "Install nnshaperd to add app rules")
+            .help(canAddRule ? L10n.helpAddAppRule(store.lang) : L10n.helpInstallDaemonToAdd(store.lang))
             .layoutPriority(1)
         }
     }
@@ -311,7 +311,7 @@ struct PopoverView: View {
                         .foregroundColor(Theme.onSurfaceVariant)
                     if store.selectedFilter != .active && store.searchText.isEmpty && canAddRule {
                         Button(action: onAddApp) {
-                            Label("Add App...", systemImage: "plus")
+                            Label(L10n.addAppButton(store.lang), systemImage: "plus")
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundColor(Theme.electricBlue)
                                 .padding(.horizontal, 10)
@@ -380,23 +380,24 @@ struct PopoverView: View {
 
     private var emptyMessage: String {
         if !store.searchText.isEmpty {
-            return "No apps matching \"\(store.searchText)\""
+            return L10n.noMatchingApps(store.searchText, store.lang)
         }
         switch store.selectedFilter {
         case .active:
-            return "Waiting for active network traffic..."
+            return L10n.emptyActive(store.lang)
         case .limited:
-            return "No throttled apps"
+            return L10n.emptyLimited(store.lang)
         case .blocked:
-            return "No blocked apps"
+            return L10n.emptyBlocked(store.lang)
         }
     }
 
     private var footerBar: some View {
         HStack {
-            Text("Session: ↓ \(SpeedFormatter.formatBytes(store.snapshot.sessionRxBytes))  ↑ \(SpeedFormatter.formatBytes(store.snapshot.sessionTxBytes))")
+            Text("\(L10n.sessionPrefix(store.lang)) ↓ \(SpeedFormatter.formatBytes(store.snapshot.sessionRxBytes))  ↑ \(SpeedFormatter.formatBytes(store.snapshot.sessionTxBytes))")
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .monospacedDigit()
+                .lineLimit(1)
                 .foregroundColor(Theme.onSurfaceVariant)
 
             Spacer()
@@ -404,8 +405,10 @@ struct PopoverView: View {
             Button {
                 store.resetAllRules()
             } label: {
-                Text("Reset All Rules")
+                Text(L10n.resetAllRules(store.lang))
                     .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundColor(Theme.onSurfaceVariant)
                     .opacity(store.isDaemonConnected && store.hasAnyRules ? 1.0 : 0.45)
                     .padding(.horizontal, 6)
@@ -413,7 +416,7 @@ struct PopoverView: View {
             }
             .buttonStyle(.plain)
             .disabled(!store.isDaemonConnected || !store.hasAnyRules)
-            .help("Clear all speed limits and blocked apps")
+            .help(L10n.helpResetAllRules(store.lang))
 
             Button(action: onQuit) {
                 Image(systemName: "power")
@@ -423,7 +426,7 @@ struct PopoverView: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut("q", modifiers: .command)
-            .help("Quit nnShaper (⌘Q)")
+            .help(L10n.helpQuit(store.lang))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)

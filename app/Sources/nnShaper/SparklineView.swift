@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SparklineView: View {
     let history: [SpeedPoint]
+    let lang: ResolvedLanguage
 
     var body: some View {
         VStack(spacing: 4) {
@@ -60,11 +61,11 @@ struct SparklineView: View {
             )
 
             HStack {
-                Text("-60s")
+                Text(L10n.sparklineMinus60s(lang))
                 Spacer()
-                Text("-30s")
+                Text(L10n.sparklineMinus30s(lang))
                 Spacer()
-                Text("now")
+                Text(L10n.sparklineNow(lang))
             }
             .font(.system(size: 10, weight: .medium, design: .monospaced))
             .foregroundColor(Theme.onSurfaceVariant.opacity(0.8))

@@ -190,8 +190,12 @@ enum MenuBarNoiseThreshold: UInt64, CaseIterable, Identifiable {
     var id: UInt64 { rawValue }
 
     var label: String {
+        label(in: .en)
+    }
+
+    func label(in lang: ResolvedLanguage) -> String {
         switch self {
-        case .off: return "Off"
+        case .off: return L10n.noiseOff(lang)
         case .kb1: return "1 KB/s"
         case .kb5: return "5 KB/s"
         case .kb10: return "10 KB/s"
@@ -205,6 +209,14 @@ enum AppFilterTab: String, CaseIterable, Identifiable {
     case blocked = "Blocked"
 
     var id: String { rawValue }
+
+    func title(in lang: ResolvedLanguage) -> String {
+        switch self {
+        case .active: return L10n.tabActive(lang)
+        case .limited: return L10n.tabLimited(lang)
+        case .blocked: return L10n.tabBlocked(lang)
+        }
+    }
 }
 
 enum SpeedFormatter {

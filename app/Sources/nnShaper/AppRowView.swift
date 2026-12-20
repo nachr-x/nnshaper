@@ -98,9 +98,9 @@ struct AppRowView: View {
                         .lineLimit(1)
 
                     if app.isBlocked {
-                        badgeView(text: "Blocked", bg: Theme.blockedContainer, fg: Theme.onBlockedContainer)
+                        badgeView(text: L10n.badgeBlocked(store.lang), bg: Theme.blockedContainer, fg: Theme.onBlockedContainer)
                     } else if isStagedPreset {
-                        badgeView(text: "Preset", bg: Theme.electricBlue.opacity(0.18), fg: Theme.electricBlue)
+                        badgeView(text: L10n.badgePreset(store.lang), bg: Theme.electricBlue.opacity(0.18), fg: Theme.electricBlue)
                     } else if let text = limitBadgeText {
                         badgeView(
                             text: text,
@@ -111,7 +111,7 @@ struct AppRowView: View {
                 }
 
                 if isStagedPreset {
-                    Text("Set a limit or block below to save")
+                    Text(L10n.presetHint(store.lang))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(Theme.onSurfaceVariant)
                         .lineLimit(1)
@@ -175,7 +175,7 @@ struct AppRowView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
             }
             .buttonStyle(.plain)
-            .help("Throttle \(app.name)")
+            .help(L10n.helpThrottleApp(app.name, store.lang))
 
             Button {
                 onApplyRule(app.rule?.downloadLimitBps, app.rule?.uploadLimitBps, !app.isBlocked)
@@ -188,14 +188,14 @@ struct AppRowView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
             }
             .buttonStyle(.plain)
-            .help(app.isBlocked ? "Unblock \(app.name)" : "Block Network for \(app.name)")
+            .help(app.isBlocked ? L10n.helpUnblockApp(app.name, store.lang) : L10n.helpBlockApp(app.name, store.lang))
         }
     }
 
     @ViewBuilder
     private func limitSection(direction: LimitDirection) -> some View {
         let isDownload = (direction == .download)
-        let title = isDownload ? "Download Limit" : "Upload Limit"
+        let title = isDownload ? L10n.downloadLimit(store.lang) : L10n.uploadLimit(store.lang)
         let savedLimit = isDownload ? app.rule?.downloadLimitBps : app.rule?.uploadLimitBps
         let currentDraft = isDownload ? store.draftDlSlider[app.appId] : store.draftUlSlider[app.appId]
         let previewLimit: UInt64? = currentDraft.map { ThrottleScale.bpsFromSlider($0, unit: speedUnit) } ?? savedLimit
@@ -218,7 +218,7 @@ struct AppRowView: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Text(previewLimit.map { SpeedFormatter.formatRate($0, unit: speedUnit) } ?? "Unlimited (∞)")
+                        Text(previewLimit.map { SpeedFormatter.formatRate($0, unit: speedUnit) } ?? L10n.unlimited(store.lang))
                             .font(.system(size: 11, weight: .semibold, design: .monospaced))
                             .monospacedDigit()
                         Image(systemName: isEditorOpen ? "chevron.up" : "chevron.down")
@@ -248,7 +248,7 @@ struct AppRowView: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .help("Click to enter custom \(title.lowercased())")
+                .help(L10n.helpCustomLimit(isDownload: isDownload, store.lang))
 
                 Button {
                     if isDownload {
@@ -275,7 +275,7 @@ struct AppRowView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(savedLimit == nil && currentDraft == nil)
-                .help("Clear \(title.lowercased()) (Unlimited)")
+                .help(L10n.helpClearLimit(isDownload: isDownload, store.lang))
             }
 
             Slider(value: sliderBinding, in: 0...1) { editing in
@@ -316,14 +316,14 @@ struct AppRowView: View {
         }()
         let limitWarning: String? = {
             if case .exceedsMax(let maxLabel) = validation {
-                return "macOS dummynet limit: max \(maxLabel)"
+                return L10n.dummynetMaxLimit(maxLabel, store.lang)
             }
             return nil
         }()
 
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
-                TextField("Custom", text: $store.customLimitInput)
+                TextField(L10n.customPlaceholder(store.lang), text: $store.customLimitInput)
                     .textFieldStyle(.plain)
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
                     .foregroundColor(Theme.onSurface)
@@ -374,7 +374,7 @@ struct AppRowView: View {
                         applyCustomLimit(bps: bps, isDownload: isDownload)
                     }
                 } label: {
-                    Text("Set")
+                    Text(L10n.setButton(store.lang))
                         .font(.system(size: 10.5, weight: .semibold))
                         .padding(.horizontal, 9)
                         .frame(height: 24)
@@ -425,7 +425,7 @@ struct AppRowView: View {
 
     private var blockActionSection: some View {
         HStack {
-            Text(shaperAvailable ? "Drop all packets for \(app.name)" : "Requires nnshaperd in Settings")
+            Text(shaperAvailable ? L10n.dropAllPackets(app.name, store.lang) : L10n.requiresDaemonInSettings(store.lang))
                 .font(.system(size: 11.5))
                 .foregroundColor(Theme.onSurfaceVariant)
                 .lineLimit(1)
@@ -436,7 +436,7 @@ struct AppRowView: View {
                 HStack(spacing: 4) {
                     Image(systemName: app.isBlocked ? "checkmark.shield" : "nosign")
                         .font(.system(size: 11, weight: .semibold))
-                    Text(app.isBlocked ? "Unblock" : "Block Network")
+                    Text(app.isBlocked ? L10n.unblockButton(store.lang) : L10n.blockNetworkButton(store.lang))
                         .font(.system(size: 11, weight: .medium))
                 }
                 .padding(.horizontal, 9)

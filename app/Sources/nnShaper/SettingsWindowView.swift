@@ -4,6 +4,7 @@ struct SettingsWindowView: View {
     @ObservedObject var store: AppStore
 
     var body: some View {
+        let lang = store.lang
         VStack(alignment: .leading, spacing: 16) {
             // Title Header
             HStack(spacing: 10) {
@@ -16,10 +17,10 @@ struct SettingsWindowView: View {
                 .frame(width: 34, height: 34)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("nnShaper Settings")
+                    Text(L10n.settingsWindowTitle(lang))
                         .font(.system(size: 16, weight: .semibold))
-                    Text("Native Network Shaper · SIP-Friendly Kernel Mode")
-                        .font(.system(size: 11.5))
+                    Text(L10n.settingsSubtitle(lang))
+                        .font(.system(size: 11))
                         .foregroundColor(.secondary)
                 }
             }
@@ -29,21 +30,22 @@ struct SettingsWindowView: View {
             // Daemon Card
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Label("Privileged Shaper Daemon (nnshaperd)", systemImage: "shield.lefthalf.filled")
+                    Label(L10n.daemonCardTitle(lang), systemImage: "shield.lefthalf.filled")
                         .font(.system(size: 13, weight: .semibold))
                     Spacer()
                     HStack(spacing: 5) {
                         Circle()
                             .fill(store.isDaemonConnected ? Theme.emeraldGreen : Theme.amberThrottle)
                             .frame(width: 7, height: 7)
-                        Text(store.isDaemonConnected ? "Installed & Running" : "Not Running")
-                            .font(.system(size: 11.5, weight: .medium))
+                        Text(store.isDaemonConnected ? L10n.daemonRunning(lang) : L10n.daemonNotRunning(lang))
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundColor(store.isDaemonConnected ? Theme.emeraldGreen : Theme.amberThrottle)
                     }
                 }
 
-                Text("Installs /usr/local/bin/nnshaperd as a LaunchDaemon so per-app pf/dummynet throttling & blocking work silently without prompting for your password again.")
-                    .font(.system(size: 11.5))
+                Text(L10n.daemonDescription(lang))
+                    .font(.system(size: 11))
+                    .lineSpacing(2)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -51,7 +53,7 @@ struct SettingsWindowView: View {
                     Button {
                         store.installDaemon()
                     } label: {
-                        Text(store.isDaemonConnected ? "Reinstall Daemon" : "Install & Start Daemon")
+                        Text(store.isDaemonConnected ? L10n.reinstallDaemon(lang) : L10n.installAndStartDaemon(lang))
                             .frame(minWidth: 140)
                     }
                     .buttonStyle(.borderedProminent)
@@ -60,7 +62,7 @@ struct SettingsWindowView: View {
                     Button(role: .destructive) {
                         store.uninstallDaemon()
                     } label: {
-                        Text("Uninstall")
+                        Text(L10n.uninstallDaemon(lang))
                     }
                     .disabled(store.isManagingDaemon)
 
@@ -70,7 +72,7 @@ struct SettingsWindowView: View {
                     }
                 }
 
-                if let msg = store.daemonActionMessage, !msg.isEmpty {
+                if let msg = store.daemonActionMessage?.localized(in: lang), !msg.isEmpty {
                     Text(msg)
                         .font(.system(size: 11))
                         .foregroundColor(.secondary)
@@ -88,7 +90,23 @@ struct SettingsWindowView: View {
             // Preferences
             VStack(spacing: 12) {
                 HStack {
-                    Text("Speed Display Unit")
+                    Text(L10n.languageTitle(lang))
+                        .font(.system(size: 13))
+                    Spacer()
+                    Picker("", selection: $store.appLanguage) {
+                        ForEach(AppLanguage.allCases) { option in
+                            Text(option.displayLabel(in: lang)).tag(option)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(width: 130)
+                }
+
+                Divider()
+
+                HStack {
+                    Text(L10n.speedDisplayUnit(lang))
                         .font(.system(size: 13))
                     Spacer()
                     Picker("", selection: $store.speedUnit) {
@@ -102,18 +120,19 @@ struct SettingsWindowView: View {
 
                 Divider()
 
-                HStack {
+                HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Idle Noise Filter")
+                        Text(L10n.idleNoiseFilter(lang))
                             .font(.system(size: 13))
-                        Text("Suppress background chatter below threshold in menu bar & app list")
+                        Text(L10n.idleNoiseFilterDesc(lang))
                             .font(.system(size: 11))
                             .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
                     Picker("", selection: $store.menuBarNoiseThreshold) {
                         ForEach(MenuBarNoiseThreshold.allCases) { threshold in
-                            Text(threshold.label).tag(threshold)
+                            Text(threshold.label(in: lang)).tag(threshold)
                         }
                     }
                     .pickerStyle(.segmented)
@@ -122,13 +141,20 @@ struct SettingsWindowView: View {
 
                 Divider()
 
-                HStack {
+                HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Launch at Login")
+                        Text(L10n.launchAtLogin(lang))
                             .font(.system(size: 13))
-                        Text("Automatically start menu bar monitor on sign in")
+                        Text(L10n.launchAtLoginDesc(lang))
                             .font(.system(size: 11))
                             .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let err = store.launchAtLoginError, !err.isEmpty {
+                            Text(L10n.launchAtLoginFailed(err, lang))
+                                .font(.system(size: 11))
+                                .foregroundColor(Theme.coralRed)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     Spacer()
                     Toggle(
@@ -141,26 +167,6 @@ struct SettingsWindowView: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
                 }
-
-                Divider()
-
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("VPN & Proxy Coexistence")
-                            .font(.system(size: 13))
-                        Text("Uses isolated pf sub-anchor (com.apple/nnshaper) — never alters routing tables")
-                            .font(.system(size: 11))
-                            .foregroundColor(.secondary)
-                    }
-                    Spacer()
-                    Text("Zero Route Conflict")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundColor(Theme.emeraldGreen)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Theme.emeraldGreen.opacity(0.14))
-                        .clipShape(Capsule())
-                }
             }
             .padding(12)
             .background(Color(nsColor: .controlBackgroundColor))
@@ -169,6 +175,13 @@ struct SettingsWindowView: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .stroke(Color.primary.opacity(0.08), lineWidth: 1)
             )
+
+            Text(L10n.settingsFooterNote(lang))
+                .font(.system(size: 11))
+                .foregroundColor(.secondary.opacity(0.8))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .center)
         }
         .padding(18)
         .frame(width: 490)

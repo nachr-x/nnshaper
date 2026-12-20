@@ -34,9 +34,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         store.start()
 
-        setupMainMenu()
+        updateLocalizedChrome(lang: store.lang)
         setupStatusItem()
         setupPopover()
+
+        store.$appLanguage
+            .dropFirst()
+            .sink { [weak self] newLanguage in
+                self?.updateLocalizedChrome(lang: newLanguage.resolved)
+            }
+            .store(in: &statusCancellables)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -44,14 +51,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         store.stop()
     }
 
-    private func setupMainMenu() {
+    private func updateLocalizedChrome(lang: ResolvedLanguage) {
+        setupMainMenu(lang: lang)
+        settingsWindow?.title = L10n.settingsWindowTitle(lang)
+    }
+
+    private func setupMainMenu(lang: ResolvedLanguage) {
         let mainMenu = NSMenu()
 
         let appMenuItem = NSMenuItem()
         mainMenu.addItem(appMenuItem)
         let appMenu = NSMenu()
         let quitItem = NSMenuItem(
-            title: "Quit nnShaper",
+            title: L10n.quitMenuTitle(lang),
             action: #selector(quitApp(_:)),
             keyEquivalent: "q"
         )
@@ -62,11 +74,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         let editMenuItem = NSMenuItem()
         mainMenu.addItem(editMenuItem)
-        let editMenu = NSMenu(title: "Edit")
-        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let editMenu = NSMenu(title: L10n.editMenuTitle(lang))
+        editMenu.addItem(withTitle: L10n.cut(lang), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: L10n.copy(lang), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: L10n.paste(lang), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: L10n.selectAll(lang), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editMenuItem.submenu = editMenu
 
         NSApp.mainMenu = mainMenu
@@ -241,9 +253,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover?.behavior = .applicationDefined
 
         let panel = NSOpenPanel()
-        panel.title = "Add App Rule"
-        panel.message = "Choose an application to pre-configure speed limits or block network access."
-        panel.prompt = "Add"
+        let lang = store.lang
+        panel.title = L10n.addAppPanelTitle(lang)
+        panel.message = L10n.addAppPanelMessage(lang)
+        panel.prompt = L10n.addAppPanelPrompt(lang)
         panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -295,7 +308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         let controller = NSHostingController(rootView: SettingsWindowView(store: store))
         let win = NSWindow(contentViewController: controller)
-        win.title = "nnShaper Settings"
+        win.title = L10n.settingsWindowTitle(store.lang)
         win.styleMask = [.titled, .closable, .miniaturizable]
         win.isReleasedWhenClosed = false
         win.center()
