@@ -508,7 +508,11 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func resetAllLimits() {
+    var hasAnyRules: Bool {
+        snapshot.apps.contains { $0.rule?.hasActiveLimit == true }
+    }
+
+    func resetAllRules() {
         guard isDaemonConnected else { return }
         let client = self.daemonClient
         workerQueue.async { [weak self] in

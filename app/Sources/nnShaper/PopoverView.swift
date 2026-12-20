@@ -347,16 +347,18 @@ struct PopoverView: View {
             Spacer()
 
             Button {
-                store.resetAllLimits()
+                store.resetAllRules()
             } label: {
-                Text("Reset All Limits")
+                Text("Reset All Rules")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(Theme.onSurfaceVariant)
+                    .opacity(store.isDaemonConnected && store.hasAnyRules ? 1.0 : 0.45)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
             }
             .buttonStyle(.plain)
-            .disabled(!store.isDaemonConnected)
+            .disabled(!store.isDaemonConnected || !store.hasAnyRules)
+            .help("Clear all speed limits and blocked apps")
 
             Button(action: onQuit) {
                 Image(systemName: "power")
