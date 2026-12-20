@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 enum NNShaperLauncher {
@@ -19,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var popover: NSPopover?
     private var settingsWindow: NSWindow?
     private var eventMonitor: Any?
+    private var isPresentingOpenPanel = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         store.onOpenSettings = { [weak self] in
@@ -100,6 +102,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         let root = PopoverView(
             store: store,
+            onAddApp: { [weak self] in
+                self?.presentAddAppPanel()
+            },
             onOpenSettings: { [weak self] in
                 self?.closePopover()
                 self?.openSettingsWindow()
@@ -163,12 +168,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         stopOutsideClickMonitor()
-        store.handlePopoverDidClose()
+        if !isPresentingOpenPanel {
+            store.handlePopoverDidClose()
+        }
     }
 
     private func applyPopoverPinState(_ pinned: Bool) {
-        popover?.behavior = pinned ? .applicationDefined : .transient
-        if pinned {
+        popover?.behavior = (pinned || isPresentingOpenPanel) ? .applicationDefined : .transient
+        if pinned || isPresentingOpenPanel {
             stopOutsideClickMonitor()
             popover?.contentViewController?.view.window?.hidesOnDeactivate = false
         } else if popover?.isShown == true {
@@ -180,7 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         stopOutsideClickMonitor()
         eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, !self.store.isPopoverPinned else { return }
+                guard let self, !self.store.isPopoverPinned, !self.isPresentingOpenPanel else { return }
                 self.closePopover()
             }
         }
@@ -190,6 +197,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if let monitor = eventMonitor {
             NSEvent.removeMonitor(monitor)
             eventMonitor = nil
+        }
+    }
+
+    private func presentAddAppPanel() {
+        guard !isPresentingOpenPanel else { return }
+        let wasShown = (popover?.isShown == true)
+        isPresentingOpenPanel = true
+        stopOutsideClickMonitor()
+        popover?.behavior = .applicationDefined
+
+        let panel = NSOpenPanel()
+        panel.title = "Add App Rule"
+        panel.message = "Choose an application to pre-configure speed limits or block network access."
+        panel.prompt = "Add"
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = false
+        panel.resolvesAliases = true
+        panel.allowedContentTypes = [.applicationBundle, .unixExecutable]
+
+        NSApp.activate(ignoringOtherApps: true)
+        panel.begin { [weak self] response in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isPresentingOpenPanel = false
+
+                if wasShown,
+                   let pop = self.popover,
+                   !pop.isShown,
+                   let button = self.statusItem?.button {
+                    pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+                }
+
+                if response == .OK, let url = panel.url {
+                    self.store.stageManualApp(from: url)
+                }
+
+                self.popover?.behavior = self.store.isPopoverPinned ? .applicationDefined : .transient
+                if self.popover?.isShown == true {
+                    NSApp.activate(ignoringOtherApps: true)
+                    if let win = self.popover?.contentViewController?.view.window {
+                        win.makeKey()
+                        if self.store.isPopoverPinned {
+                            win.hidesOnDeactivate = false
+                        }
+                    }
+                    if !self.store.isPopoverPinned {
+                        self.startOutsideClickMonitor()
+                    }
+                }
+            }
         }
     }
 

@@ -10,6 +10,8 @@ final class AppStore: ObservableObject {
     @Published var displayAppRates: [String: DisplayRate] = [:]
     @Published private(set) var orderedAppIds: [String] = []
     @Published private(set) var visibleActiveAppIds: [String] = []
+    @Published private(set) var stagedApp: AppTrafficEntry?
+    @Published private(set) var scrollFocusRequest: ScrollFocusRequest?
     @Published var isDaemonConnected: Bool = false
     @Published var selectedFilter: AppFilterTab = .active
     @Published var searchText: String = ""
@@ -17,6 +19,9 @@ final class AppStore: ObservableObject {
         didSet {
             if activeLimitEditor?.appId != expandedAppId {
                 activeLimitEditor = nil
+            }
+            if let staged = stagedApp, expandedAppId != staged.appId {
+                stagedApp = nil
             }
             syncInteractionFreeze()
         }
@@ -71,6 +76,7 @@ final class AppStore: ObservableObject {
     private var lastReorderTime: Date = .distantPast
     private var unfreezeWorkItem: DispatchWorkItem?
     private var pendingForceReorderOnNextSnapshot: Bool = false
+    private var scrollFocusCounter: Int = 0
 
     init() {
         let savedUnit = UserDefaults.standard.string(forKey: "nnshaper.speedUnit")
@@ -113,6 +119,7 @@ final class AppStore: ObservableObject {
         isSortGraceFrozen = false
         hoveredAppId = nil
         expandedAppId = nil
+        stagedApp = nil
         activeLimitEditor = nil
         lastActivelyInteracting = false
         pendingForceReorderOnNextSnapshot = true
@@ -126,6 +133,7 @@ final class AppStore: ObservableObject {
         isHoveringAppList = false
         isSortGraceFrozen = false
         hoveredAppId = nil
+        stagedApp = nil
         activeLimitEditor = nil
         lastActivelyInteracting = false
     }
@@ -236,10 +244,64 @@ final class AppStore: ObservableObject {
 
     private func applySnapshot(_ newSnapshot: DaemonSnapshot) {
         self.snapshot = newSnapshot
+        if let staged = stagedApp, newSnapshot.apps.contains(where: { $0.appId == staged.appId }) {
+            stagedApp = nil
+        }
         recomputeDisplayRates(resetSmoothing: false)
         let force = pendingForceReorderOnNextSnapshot
         pendingForceReorderOnNextSnapshot = false
         refreshAppOrder(force: force)
+    }
+
+    private func requestScrollFocus(to appId: String) {
+        scrollFocusCounter &+= 1
+        scrollFocusRequest = ScrollFocusRequest(appId: appId, token: scrollFocusCounter)
+    }
+
+    private func promoteToTopOfVisibleActive(_ appId: String) {
+        var next = visibleActiveAppIds.filter { $0 != appId }
+        next.insert(appId, at: 0)
+        if visibleActiveAppIds != next {
+            visibleActiveAppIds = next
+        }
+    }
+
+    func stageManualApp(from url: URL) {
+        guard let resolved = AppIdentityResolver.resolve(url: url) else { return }
+        searchText = ""
+
+        if let existing = snapshot.apps.first(where: { $0.appId == resolved.appId }) {
+            stagedApp = nil
+            if existing.isBlocked {
+                selectedFilter = .blocked
+            } else if existing.isLimited {
+                selectedFilter = .limited
+            } else {
+                selectedFilter = .active
+                promoteToTopOfVisibleActive(existing.appId)
+            }
+            expandedAppId = existing.appId
+            requestScrollFocus(to: existing.appId)
+            return
+        }
+
+        let entry = AppTrafficEntry(
+            appId: resolved.appId,
+            name: resolved.name,
+            bundlePath: resolved.bundlePath,
+            rxBps: 0,
+            txBps: 0,
+            sessionRxBytes: 0,
+            sessionTxBytes: 0,
+            pids: [],
+            activePortsCount: 0,
+            rule: nil,
+            lastActiveUnixMs: nil
+        )
+        // Assign stagedApp before expandedAppId so expandedAppId.didSet does not clear it.
+        stagedApp = entry
+        expandedAppId = entry.appId
+        requestScrollFocus(to: entry.appId)
     }
 
     func displayRxBps(for app: AppTrafficEntry) -> UInt64 {
@@ -444,27 +506,39 @@ final class AppStore: ObservableObject {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let byId = Dictionary(uniqueKeysWithValues: snapshot.apps.map { ($0.appId, $0) })
 
+        var result: [AppTrafficEntry]
         if selectedFilter == .active && query.isEmpty {
-            return visibleActiveAppIds.compactMap { byId[$0] }
-        }
+            result = visibleActiveAppIds.compactMap { byId[$0] }
+        } else {
+            let ordered = orderedAppIds.compactMap { byId[$0] }
+            let source = ordered.isEmpty && !snapshot.apps.isEmpty ? sortAppsByMetrics(snapshot.apps) : ordered
 
-        let ordered = orderedAppIds.compactMap { byId[$0] }
-        let source = ordered.isEmpty && !snapshot.apps.isEmpty ? sortAppsByMetrics(snapshot.apps) : ordered
-
-        return source.filter { app in
-            let matchesTab: Bool
-            switch selectedFilter {
-            case .active:
-                matchesTab = true
-            case .limited:
-                matchesTab = app.isLimited
-            case .blocked:
-                matchesTab = app.isBlocked
+            result = source.filter { app in
+                let matchesTab: Bool
+                switch selectedFilter {
+                case .active:
+                    matchesTab = true
+                case .limited:
+                    matchesTab = app.isLimited
+                case .blocked:
+                    matchesTab = app.isBlocked
+                }
+                if !matchesTab { return false }
+                if query.isEmpty { return true }
+                return app.name.lowercased().contains(query) || app.appId.lowercased().contains(query)
             }
-            if !matchesTab { return false }
-            if query.isEmpty { return true }
-            return app.name.lowercased().contains(query) || app.appId.lowercased().contains(query)
         }
+
+        if let staged = stagedApp, byId[staged.appId] == nil {
+            let matchesQuery = query.isEmpty
+                || staged.name.lowercased().contains(query)
+                || staged.appId.lowercased().contains(query)
+            if matchesQuery {
+                result.insert(staged, at: 0)
+            }
+        }
+
+        return result
     }
 
     func toggleMasterShaper() {
@@ -491,6 +565,8 @@ final class AppStore: ObservableObject {
             onOpenSettings?()
             return
         }
+        let wasStaged = (stagedApp?.appId == appId)
+        let isLimitedRule = !blocked && (downloadLimitBps != nil || uploadLimitBps != nil)
         let client = self.daemonClient
         workerQueue.async { [weak self] in
             guard let self else { return }
@@ -503,6 +579,16 @@ final class AppStore: ObservableObject {
             if let snap = client.getSnapshot() {
                 DispatchQueue.main.async {
                     self.applySnapshot(snap)
+                    if wasStaged && snap.apps.contains(where: { $0.appId == appId }) {
+                        if blocked && self.selectedFilter != .blocked {
+                            self.selectedFilter = .blocked
+                        } else if isLimitedRule && self.selectedFilter == .blocked {
+                            self.selectedFilter = .limited
+                        } else if self.selectedFilter == .active && !blocked {
+                            self.promoteToTopOfVisibleActive(appId)
+                        }
+                        self.requestScrollFocus(to: appId)
+                    }
                 }
             }
         }

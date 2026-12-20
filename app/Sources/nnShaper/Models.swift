@@ -125,6 +125,55 @@ struct DaemonResponse: Codable {
     }
 }
 
+struct ScrollFocusRequest: Equatable {
+    let appId: String
+    let token: Int
+}
+
+enum AppIdentityResolver {
+    struct ResolvedApp: Equatable {
+        let appId: String
+        let name: String
+        let bundlePath: String?
+    }
+
+    /// Mirrors `daemon/src/process.rs::resolve_app_identity`, resolving symlinks first
+    /// (e.g. `/Applications/Safari.app` -> `/System/Cryptexes/App/System/Applications/Safari.app`).
+    static func resolve(url: URL) -> ResolvedApp? {
+        let resolvedURL = url.resolvingSymlinksInPath().standardizedFileURL
+        let path = resolvedURL.path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !path.isEmpty else { return nil }
+
+        var accumulated = ""
+        for part in resolvedURL.pathComponents {
+            if part == "/" {
+                accumulated = "/"
+                continue
+            }
+            if !accumulated.hasSuffix("/") && !accumulated.isEmpty {
+                accumulated.append("/")
+            }
+            accumulated.append(part)
+
+            if part.hasSuffix(".app") && part.count > 4 {
+                return ResolvedApp(
+                    appId: accumulated,
+                    name: String(part.dropLast(4)),
+                    bundlePath: accumulated
+                )
+            }
+        }
+
+        let fileName = resolvedURL.lastPathComponent
+        guard !fileName.isEmpty, fileName != "/" else { return nil }
+        return ResolvedApp(
+            appId: "bin:\(fileName)",
+            name: fileName,
+            bundlePath: nil
+        )
+    }
+}
+
 enum SpeedUnit: String, CaseIterable, Identifiable {
     case bytesPerSec = "MB/s"
     case bitsPerSec = "Mbps"

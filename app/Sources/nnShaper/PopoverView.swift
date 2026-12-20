@@ -3,8 +3,13 @@ import SwiftUI
 
 struct PopoverView: View {
     @ObservedObject var store: AppStore
+    var onAddApp: () -> Void
     var onOpenSettings: () -> Void
     var onQuit: () -> Void
+
+    private var canAddRule: Bool {
+        store.isDaemonConnected && store.snapshot.shaperAvailable
+    }
 
     @MainActor
     private static let bundledAppIcon: NSImage? = {
@@ -223,7 +228,7 @@ struct PopoverView: View {
     }
 
     private var filterRow: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             HStack(spacing: 2) {
                 ForEach(AppFilterTab.allCases) { tab in
                     let isSelected = store.selectedFilter == tab
@@ -232,6 +237,8 @@ struct PopoverView: View {
                     } label: {
                         Text(tab.rawValue)
                             .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
                             .background(isSelected ? Theme.surfaceContainerHighest : Color.clear)
@@ -242,12 +249,14 @@ struct PopoverView: View {
                 }
             }
             .padding(2)
+            .fixedSize(horizontal: true, vertical: false)
             .background(Theme.surfaceLowest)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .stroke(Theme.outlineVariant.opacity(0.55), lineWidth: 1)
             )
+            .layoutPriority(1)
 
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
@@ -259,6 +268,7 @@ struct PopoverView: View {
                     .foregroundColor(Theme.onSurface)
             }
             .padding(.horizontal, 8)
+            .frame(minWidth: 0, maxWidth: .infinity)
             .frame(height: 26)
             .background(Theme.surfaceLowest)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -266,6 +276,25 @@ struct PopoverView: View {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .stroke(Theme.outlineVariant.opacity(0.55), lineWidth: 1)
             )
+
+            Button(action: onAddApp) {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Theme.onSurfaceVariant)
+                    .opacity(canAddRule ? 1.0 : 0.45)
+                    .frame(width: 26, height: 26)
+                    .background(Theme.surfaceLowest)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(Theme.outlineVariant.opacity(0.55), lineWidth: 1)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canAddRule)
+            .help(canAddRule ? "Add app rule from Applications..." : "Install nnshaperd to add app rules")
+            .layoutPriority(1)
         }
     }
 
@@ -273,47 +302,73 @@ struct PopoverView: View {
         let items = store.filteredApps
         return Group {
             if items.isEmpty {
-                VStack(spacing: 6) {
+                VStack(spacing: 8) {
                     Image(systemName: "waveform.path.ecg")
                         .font(.system(size: 20))
                         .foregroundColor(Theme.onSurfaceVariant.opacity(0.6))
                     Text(emptyMessage)
                         .font(.system(size: 12))
                         .foregroundColor(Theme.onSurfaceVariant)
+                    if store.selectedFilter != .active && store.searchText.isEmpty && canAddRule {
+                        Button(action: onAddApp) {
+                            Label("Add App...", systemImage: "plus")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundColor(Theme.electricBlue)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(Theme.electricBlue.opacity(0.14))
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .stroke(Theme.electricBlue.opacity(0.35), lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 2)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 4) {
-                        ForEach(items) { app in
-                            AppRowView(
-                                store: store,
-                                app: app,
-                                speedUnit: store.speedUnit,
-                                isExpanded: store.expandedAppId == app.appId,
-                                shaperAvailable: store.isDaemonConnected && store.snapshot.shaperAvailable,
-                                onToggleExpand: {
-                                    withAnimation(.easeOut(duration: 0.18)) {
-                                        if store.expandedAppId == app.appId {
-                                            store.expandedAppId = nil
-                                        } else {
-                                            store.expandedAppId = app.appId
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 4) {
+                            ForEach(items) { app in
+                                AppRowView(
+                                    store: store,
+                                    app: app,
+                                    speedUnit: store.speedUnit,
+                                    isExpanded: store.expandedAppId == app.appId,
+                                    shaperAvailable: store.isDaemonConnected && store.snapshot.shaperAvailable,
+                                    onToggleExpand: {
+                                        withAnimation(.easeOut(duration: 0.18)) {
+                                            if store.expandedAppId == app.appId {
+                                                store.expandedAppId = nil
+                                            } else {
+                                                store.expandedAppId = app.appId
+                                            }
                                         }
+                                    },
+                                    onApplyRule: { dl, ul, blocked in
+                                        store.setRule(
+                                            appId: app.appId,
+                                            downloadLimitBps: dl,
+                                            uploadLimitBps: ul,
+                                            blocked: blocked
+                                        )
                                     }
-                                },
-                                onApplyRule: { dl, ul, blocked in
-                                    store.setRule(
-                                        appId: app.appId,
-                                        downloadLimitBps: dl,
-                                        uploadLimitBps: ul,
-                                        blocked: blocked
-                                    )
-                                }
-                            )
+                                )
+                                .id(app.appId)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 10)
+                    }
+                    .onChange(of: store.scrollFocusRequest) { req in
+                        guard let req else { return }
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            proxy.scrollTo(req.appId, anchor: .top)
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
                 }
             }
         }

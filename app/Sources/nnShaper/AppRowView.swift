@@ -14,6 +14,10 @@ struct AppRowView: View {
         store.hoveredAppId == app.appId
     }
 
+    private var isStagedPreset: Bool {
+        store.stagedApp?.appId == app.appId && app.rule == nil
+    }
+
     private var dlSliderBinding: Binding<Double> {
         Binding(
             get: {
@@ -95,6 +99,8 @@ struct AppRowView: View {
 
                     if app.isBlocked {
                         badgeView(text: "Blocked", bg: Theme.blockedContainer, fg: Theme.onBlockedContainer)
+                    } else if isStagedPreset {
+                        badgeView(text: "Preset", bg: Theme.electricBlue.opacity(0.18), fg: Theme.electricBlue)
                     } else if let text = limitBadgeText {
                         badgeView(
                             text: text,
@@ -104,7 +110,12 @@ struct AppRowView: View {
                     }
                 }
 
-                if app.isBlocked {
+                if isStagedPreset {
+                    Text("Set a limit or block below to save")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(Theme.onSurfaceVariant)
+                        .lineLimit(1)
+                } else if app.isBlocked {
                     Text(SpeedFormatter.formatDisplayRate(0, unit: speedUnit, threshold: store.menuBarNoiseThreshold))
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
                         .monospacedDigit()
