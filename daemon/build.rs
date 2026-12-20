@@ -16,6 +16,7 @@ fn main() {
             "-Wall",
             "-Wextra",
             "-fPIC",
+            "-fblocks",
             "src/darwin_net.c",
             "-o",
         ])

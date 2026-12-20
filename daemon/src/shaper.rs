@@ -16,11 +16,20 @@ const MIN_PIPE_KBIT: u64 = 8;
 const MAX_PIPE_KBIT: u64 = 2_100_000;
 const MAX_LIMIT_BPS: u64 = 262_500_000;
 
+#[derive(Debug, Clone, Default)]
+pub struct AppSyncInput {
+    pub tcp_ports: BTreeSet<u16>,
+    pub udp_ports: BTreeSet<u16>,
+    pub pids: Vec<i32>,
+    pub storm_blackhole: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct ResolvedAppPorts {
     pub app_id: String,
     pub tcp_ports: BTreeSet<u16>,
     pub udp_ports: BTreeSet<u16>,
+    pub storm_blackhole: bool,
 }
 
 #[derive(Debug)]
@@ -110,8 +119,9 @@ impl ShaperEngine {
         base
     }
 
-    /// Synchronizes live sockets for ruled apps and updates dnctl pipes + pf anchor only on changes.
-    pub fn sync(&mut self, app_pids: &HashMap<String, Vec<i32>>) {
+    /// Synchronizes live sockets combining real-time `ntstat` ports with `proc_pidfdinfo` fallback,
+    /// updating dnctl pipes + pf anchor only when the rendered ruleset or pipe bandwidth changes.
+    pub fn sync_with_inputs(&mut self, inputs: &HashMap<String, AppSyncInput>) {
         let mut ports_cache: Vec<ResolvedAppPorts> = Vec::new();
         self.active_ports_by_app.clear();
 
@@ -122,8 +132,17 @@ impl ShaperEngine {
         for app_id in &app_ids {
             let mut tcp_ports = BTreeSet::new();
             let mut udp_ports = BTreeSet::new();
-            if let Some(pids) = app_pids.get(app_id) {
-                for &pid in pids {
+            let mut storm_blackhole = false;
+
+            if let Some(inp) = inputs.get(app_id) {
+                tcp_ports.extend(inp.tcp_ports.iter().copied().filter(|&p| p > 0));
+                udp_ports.extend(inp.udp_ports.iter().copied().filter(|&p| p > 0));
+                storm_blackhole = inp.storm_blackhole;
+
+                for &pid in &inp.pids {
+                    if !crate::process::pid_belongs_to_app(pid, app_id) {
+                        continue;
+                    }
                     for entry in ffi::pid_inet_ports(pid) {
                         if entry.local_port == 0 {
                             continue;
@@ -136,12 +155,14 @@ impl ShaperEngine {
                     }
                 }
             }
+
             let total = tcp_ports.len() + udp_ports.len();
             self.active_ports_by_app.insert(app_id.clone(), total);
             ports_cache.push(ResolvedAppPorts {
                 app_id: app_id.clone(),
                 tcp_ports,
                 udp_ports,
+                storm_blackhole,
             });
         }
 
@@ -354,15 +375,41 @@ pub fn render_pf_ruleset(
         };
 
         if rule.blocked {
-            if !entry.tcp_ports.is_empty() {
-                let spec = format_port_spec(&entry.tcp_ports);
-                lines.push(format!("block drop quick proto tcp from any to any {spec}"));
-                lines.push(format!("block drop quick proto tcp from any {spec} to any"));
-            }
-            if !entry.udp_ports.is_empty() {
-                let spec = format_port_spec(&entry.udp_ports);
-                lines.push(format!("block drop quick proto udp from any to any {spec}"));
-                lines.push(format!("block drop quick proto udp from any {spec} to any"));
+            if entry.storm_blackhole {
+                // Tight-loop retry storm protection: silently drop outbound SYN/UDP so kernel
+                // TCP exponential backoff suspends rogue reconnect loops at 0% CPU.
+                if !entry.tcp_ports.is_empty() {
+                    let spec = format_port_spec(&entry.tcp_ports);
+                    lines.push(format!("block drop quick proto tcp from any to any {spec}"));
+                    lines.push(format!("block drop quick proto tcp from any {spec} to any"));
+                }
+                if !entry.udp_ports.is_empty() {
+                    let spec = format_port_spec(&entry.udp_ports);
+                    lines.push(format!("block drop quick proto udp from any to any {spec}"));
+                    lines.push(format!("block drop quick proto udp from any {spec} to any"));
+                }
+            } else {
+                // Fast-fail outbound (inject local RST / ICMP Port Unreachable so apps fail
+                // immediately instead of hanging 75s, and cut local proxy tunnels on lo0) +
+                // silent inbound drop (discard remote SYN+ACK / QUIC / DNS replies).
+                if !entry.tcp_ports.is_empty() {
+                    let spec = format_port_spec(&entry.tcp_ports);
+                    lines.push(format!(
+                        "block return-rst out quick proto tcp from any {spec} to any"
+                    ));
+                    lines.push(format!(
+                        "block drop in quick proto tcp from any to any {spec}"
+                    ));
+                }
+                if !entry.udp_ports.is_empty() {
+                    let spec = format_port_spec(&entry.udp_ports);
+                    lines.push(format!(
+                        "block return out quick proto udp from any {spec} to any"
+                    ));
+                    lines.push(format!(
+                        "block drop in quick proto udp from any to any {spec}"
+                    ));
+                }
             }
             continue;
         }
@@ -512,13 +559,15 @@ mod tests {
         let ports = vec![
             ResolvedAppPorts {
                 app_id: "/Applications/Google Chrome.app".into(),
-                tcp_ports: tcp,
+                tcp_ports: tcp.clone(),
                 udp_ports: BTreeSet::new(),
+                storm_blackhole: false,
             },
             ResolvedAppPorts {
                 app_id: "/Applications/Dropbox.app".into(),
-                tcp_ports: BTreeSet::new(),
+                tcp_ports: tcp,
                 udp_ports: udp,
+                storm_blackhole: false,
             },
         ];
 
@@ -547,8 +596,36 @@ mod tests {
 
         let rendered = render_pf_ruleset(&ports, &rules, &pipe_map);
         assert!(rendered.contains("dummynet in quick proto tcp from any to any port { 59281, 59282 } pipe 200"));
-        assert!(rendered.contains("block drop quick proto udp from any to any port 5353"));
-        assert!(rendered.contains("block drop quick proto udp from any port 5353 to any"));
+        assert!(rendered.contains("block return-rst out quick proto tcp from any port { 59281, 59282 } to any"));
+        assert!(rendered.contains("block drop in quick proto tcp from any to any port { 59281, 59282 }"));
+        assert!(rendered.contains("block return out quick proto udp from any port 5353 to any"));
+        assert!(rendered.contains("block drop in quick proto udp from any to any port 5353"));
+    }
+
+    #[test]
+    fn storm_blackhole_switches_blocked_app_to_silent_drop() {
+        let mut tcp = BTreeSet::new();
+        tcp.insert(61000);
+        let ports = vec![ResolvedAppPorts {
+            app_id: "bin:rogue".into(),
+            tcp_ports: tcp,
+            udp_ports: BTreeSet::new(),
+            storm_blackhole: true,
+        }];
+        let mut rules = HashMap::new();
+        rules.insert(
+            "bin:rogue".into(),
+            AppRule {
+                app_id: "bin:rogue".into(),
+                download_limit_bps: None,
+                upload_limit_bps: None,
+                blocked: true,
+            },
+        );
+        let rendered = render_pf_ruleset(&ports, &rules, &HashMap::new());
+        assert!(rendered.contains("block drop quick proto tcp from any to any port 61000"));
+        assert!(rendered.contains("block drop quick proto tcp from any port 61000 to any"));
+        assert!(!rendered.contains("return-rst"));
     }
 
     #[test]
@@ -557,6 +634,7 @@ mod tests {
             app_id: "bin:curl".into(),
             tcp_ports: BTreeSet::new(),
             udp_ports: BTreeSet::new(),
+            storm_blackhole: false,
         }];
         let mut rules = HashMap::new();
         rules.insert(
@@ -625,5 +703,95 @@ mod tests {
         assert_eq!(pipe_queue_arg(500_000), "512Kbytes");
         assert_eq!(pipe_queue_arg(1_000_000), "960Kbytes");
         assert_eq!(pipe_queue_arg(2_000_000), "960Kbytes");
+    }
+
+    #[test]
+    fn rendered_rules_pass_macos_pfctl_syntax_check() {
+        let mut tcp1 = BTreeSet::new();
+        tcp1.insert(51001);
+        tcp1.insert(51002);
+        let mut udp1 = BTreeSet::new();
+        udp1.insert(52001);
+
+        let mut tcp2 = BTreeSet::new();
+        tcp2.insert(53001);
+        let mut udp2 = BTreeSet::new();
+        udp2.insert(53002);
+
+        let mut tcp3 = BTreeSet::new();
+        tcp3.insert(54001);
+
+        let ports = vec![
+            ResolvedAppPorts {
+                app_id: "bin:throttled".into(),
+                tcp_ports: tcp1,
+                udp_ports: udp1,
+                storm_blackhole: false,
+            },
+            ResolvedAppPorts {
+                app_id: "bin:blocked_fast".into(),
+                tcp_ports: tcp2,
+                udp_ports: udp2,
+                storm_blackhole: false,
+            },
+            ResolvedAppPorts {
+                app_id: "bin:blocked_storm".into(),
+                tcp_ports: tcp3,
+                udp_ports: BTreeSet::new(),
+                storm_blackhole: true,
+            },
+        ];
+
+        let mut rules = HashMap::new();
+        rules.insert(
+            "bin:throttled".into(),
+            AppRule {
+                app_id: "bin:throttled".into(),
+                download_limit_bps: Some(1_000_000),
+                upload_limit_bps: Some(500_000),
+                blocked: false,
+            },
+        );
+        rules.insert(
+            "bin:blocked_fast".into(),
+            AppRule {
+                app_id: "bin:blocked_fast".into(),
+                download_limit_bps: None,
+                upload_limit_bps: None,
+                blocked: true,
+            },
+        );
+        rules.insert(
+            "bin:blocked_storm".into(),
+            AppRule {
+                app_id: "bin:blocked_storm".into(),
+                download_limit_bps: None,
+                upload_limit_bps: None,
+                blocked: true,
+            },
+        );
+
+        let mut pipe_map = HashMap::new();
+        pipe_map.insert("bin:throttled".into(), (Some(200), Some(201)));
+
+        let rendered = render_pf_ruleset(&ports, &rules, &pipe_map);
+        assert!(!rendered.is_empty());
+
+        let mut child = Command::new("/sbin/pfctl")
+            .args(["-nf", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn /sbin/pfctl -nf -");
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(rendered.as_bytes()).expect("write ruleset");
+        }
+        let out = child.wait_with_output().expect("wait pfctl");
+        assert!(
+            out.status.success(),
+            "pfctl -nf - rejected rendered ruleset:\n{rendered}\nstderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }

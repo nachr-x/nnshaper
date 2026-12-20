@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -10,6 +11,7 @@ use std::time::Duration;
 use crate::config::StateStore;
 use crate::ffi;
 use crate::monitor::MonitorState;
+use crate::process;
 use crate::protocol::{AppRule, Request, Response};
 use crate::shaper::ShaperEngine;
 
@@ -100,6 +102,57 @@ fn handle_client(
     }
 }
 
+fn apply_rule_mutation<F>(
+    monitor: &Arc<Mutex<MonitorState>>,
+    shaper: &Arc<Mutex<ShaperEngine>>,
+    refresh_pids: bool,
+    mutate: F,
+) -> bool
+where
+    F: FnOnce(&mut ShaperEngine),
+{
+    let fresh_pids = if refresh_pids {
+        Some(process::snapshot_running_app_pids())
+    } else {
+        None
+    };
+
+    let (watched_set, rule_keys) = {
+        let Ok(mut shp) = shaper.lock() else {
+            return false;
+        };
+        mutate(&mut shp);
+        let keys: Vec<String> = shp.rules.keys().cloned().collect();
+        let watched: HashSet<String> = if shp.enabled {
+            keys.iter().cloned().collect()
+        } else {
+            HashSet::new()
+        };
+        (watched, keys)
+    };
+
+    let inputs = {
+        let Ok(mut mon) = monitor.lock() else {
+            return false;
+        };
+        if let Some(pid_map) = fresh_pids {
+            mon.update_running_pids(pid_map);
+        }
+        mon.set_watched_rules(watched_set);
+        if rule_keys.is_empty() {
+            HashMap::new()
+        } else {
+            mon.collect_shaper_inputs(&rule_keys)
+        }
+    };
+
+    let Ok(mut shp) = shaper.lock() else {
+        return false;
+    };
+    shp.sync_with_inputs(&inputs);
+    true
+}
+
 fn dispatch_request(
     req: Request,
     monitor: &Arc<Mutex<MonitorState>>,
@@ -115,7 +168,7 @@ fn dispatch_request(
             Response {
                 ok: true,
                 error: None,
-                version: Some(env!("CARGO_PKG_VERSION")),
+                version: Some(env!("CARGO_PKG_VERSION").to_string()),
                 shaper_available: Some(available),
                 enabled: Some(enabled),
                 snapshot: None,
@@ -144,22 +197,16 @@ fn dispatch_request(
             upload_limit_bps,
             blocked,
         } => {
-            let updated = monitor
-                .lock()
-                .ok()
-                .and_then(|m| shaper.lock().ok().map(|s| (m, s)))
-                .map(|(m, mut s)| {
-                    s.set_rule(AppRule {
-                        app_id,
-                        download_limit_bps,
-                        upload_limit_bps,
-                        blocked,
-                    });
-                    let pids = m.pids_for_rules(&s);
-                    s.sync(&pids);
-                    true
-                })
-                .unwrap_or(false);
+            let has_active_rule =
+                blocked || download_limit_bps.is_some() || upload_limit_bps.is_some();
+            let updated = apply_rule_mutation(monitor, shaper, has_active_rule, |s| {
+                s.set_rule(AppRule {
+                    app_id,
+                    download_limit_bps,
+                    upload_limit_bps,
+                    blocked,
+                });
+            });
 
             if updated {
                 state_store.persist_latest(shaper);
@@ -169,14 +216,9 @@ fn dispatch_request(
             }
         }
         Request::ResetAll => {
-            let reset_ok = if let Ok(mut shp) = shaper.lock() {
-                shp.reset_all();
-                let empty = std::collections::HashMap::new();
-                shp.sync(&empty);
-                true
-            } else {
-                false
-            };
+            let reset_ok = apply_rule_mutation(monitor, shaper, false, |s| {
+                s.reset_all();
+            });
 
             if reset_ok {
                 state_store.persist_latest(shaper);
@@ -186,18 +228,9 @@ fn dispatch_request(
             }
         }
         Request::SetEnabled { enabled } => {
-            let enabled_ok = if let Ok(mon) = monitor.lock() {
-                if let Ok(mut shp) = shaper.lock() {
-                    shp.set_enabled(enabled);
-                    let pids = mon.pids_for_rules(&shp);
-                    shp.sync(&pids);
-                    true
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
+            let enabled_ok = apply_rule_mutation(monitor, shaper, enabled, |s| {
+                s.set_enabled(enabled);
+            });
 
             if enabled_ok {
                 state_store.persist_latest(shaper);

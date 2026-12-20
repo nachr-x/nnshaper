@@ -9,6 +9,7 @@ VERSION="${VERSION:-0.1.0}"
 APP_BIN_DIR="$(cd "${ROOT_DIR}/app" && swift build -c release --show-bin-path)"
 APP_BIN="${APP_BIN_DIR}/nnShaper"
 DAEMON_BIN="${ROOT_DIR}/daemon/target/release/nnshaperd"
+CLI_BIN="${ROOT_DIR}/daemon/target/release/nnshaper"
 BUNDLE_DIR="${ROOT_DIR}/build/nnShaper.app"
 
 if [[ ! -x "${APP_BIN}" ]]; then
@@ -21,6 +22,11 @@ if [[ ! -x "${DAEMON_BIN}" ]]; then
   exit 1
 fi
 
+if [[ ! -x "${CLI_BIN}" ]]; then
+  echo "ERROR: Missing ${CLI_BIN}. Run 'cd daemon && cargo build --release' first." >&2
+  exit 1
+fi
+
 rm -rf "${BUNDLE_DIR}"
 mkdir -p "${BUNDLE_DIR}/Contents/MacOS" \
   "${BUNDLE_DIR}/Contents/Resources" \
@@ -29,6 +35,7 @@ mkdir -p "${BUNDLE_DIR}/Contents/MacOS" \
 
 cp "${APP_BIN}" "${BUNDLE_DIR}/Contents/MacOS/nnShaper"
 cp "${DAEMON_BIN}" "${BUNDLE_DIR}/Contents/Resources/nnshaperd"
+cp "${CLI_BIN}" "${BUNDLE_DIR}/Contents/Resources/nnshaper"
 cp "${SCRIPT_DIR}/install-daemon.sh" "${BUNDLE_DIR}/Contents/Resources/install-daemon.sh"
 cp "${SCRIPT_DIR}/uninstall-daemon.sh" "${BUNDLE_DIR}/Contents/Resources/uninstall-daemon.sh"
 if [[ -f "${ROOT_DIR}/assets/AppIcon.icns" ]]; then
@@ -37,6 +44,7 @@ fi
 
 chmod 0755 "${BUNDLE_DIR}/Contents/MacOS/nnShaper" \
   "${BUNDLE_DIR}/Contents/Resources/nnshaperd" \
+  "${BUNDLE_DIR}/Contents/Resources/nnshaper" \
   "${BUNDLE_DIR}/Contents/Resources/install-daemon.sh" \
   "${BUNDLE_DIR}/Contents/Resources/uninstall-daemon.sh"
 
@@ -81,6 +89,7 @@ cat > "${BUNDLE_DIR}/Contents/Info.plist" <<EOF
 EOF
 
 codesign --force --sign - "${BUNDLE_DIR}/Contents/Resources/nnshaperd"
+codesign --force --sign - "${BUNDLE_DIR}/Contents/Resources/nnshaper"
 codesign --force --sign - "${BUNDLE_DIR}/Contents/MacOS/nnShaper"
 codesign --force --sign - "${BUNDLE_DIR}"
 

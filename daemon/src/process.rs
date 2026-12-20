@@ -73,6 +73,21 @@ pub fn resolve_pid_identity(pid: i32, nettop_name: Option<&str>) -> Option<AppId
     None
 }
 
+/// Verifies that `pid` is currently alive and its executable path still resolves to
+/// `expected_app_id`, preventing stale or recycled PIDs from matching unrelated processes.
+pub fn pid_belongs_to_app(pid: i32, expected_app_id: &str) -> bool {
+    if pid <= 0 || expected_app_id.is_empty() {
+        return false;
+    }
+    let Some(path) = ffi::pid_path(pid) else {
+        return false;
+    };
+    let Some(ident) = resolve_app_identity(&path) else {
+        return false;
+    };
+    ident.app_id == expected_app_id
+}
+
 /// Scans all running processes and returns a map of `app_id -> Vec<pid>`,
 /// ensuring ruled apps with newly spawned PIDs are discovered even when idle.
 pub fn snapshot_running_app_pids() -> HashMap<String, (AppIdentity, Vec<i32>)> {
