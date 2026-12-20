@@ -53,3 +53,9 @@
 
 - **Build, Test & DMG Packaging**: See [docs/BUILD.md](docs/BUILD.md) (prerequisites, `Makefile` targets, ad-hoc signing, `make bundle`, `make dmg`, and daemon dev workflow).
 - **Architecture & Technical Design**: See [docs/DESIGN.md](docs/DESIGN.md).
+
+---
+
+## License
+
+Licensed under the [MIT License](LICENSE).
