@@ -106,8 +106,8 @@ enum L10n {
 
     static func addAppPanelMessage(_ lang: ResolvedLanguage) -> String {
         t(
-            "Choose an application to pre-configure speed limits or block network access.",
-            "选择应用以预先配置限速或禁止联网规则。",
+            "Choose one or more applications to configure speed limits or block network access.",
+            "选择一个或多个应用以配置限速或禁止联网规则。",
             lang
         )
     }

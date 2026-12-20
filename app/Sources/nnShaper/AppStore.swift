@@ -10,18 +10,29 @@ final class AppStore: ObservableObject {
     @Published var displayAppRates: [String: DisplayRate] = [:]
     @Published private(set) var orderedAppIds: [String] = []
     @Published private(set) var visibleActiveAppIds: [String] = []
-    @Published private(set) var stagedApp: AppTrafficEntry?
+    @Published private(set) var stagedApps: [AppTrafficEntry] = []
     @Published private(set) var scrollFocusRequest: ScrollFocusRequest?
     @Published var isDaemonConnected: Bool = false
-    @Published var selectedFilter: AppFilterTab = .active
+    @Published var selectedFilter: AppFilterTab = .active {
+        didSet {
+            if oldValue != selectedFilter {
+                stagedApps.removeAll()
+            }
+        }
+    }
     @Published var searchText: String = ""
     @Published var expandedAppId: String? {
         didSet {
             if activeLimitEditor?.appId != expandedAppId {
                 activeLimitEditor = nil
             }
-            if let staged = stagedApp, expandedAppId != staged.appId {
-                stagedApp = nil
+            if oldValue != expandedAppId {
+                pruneCompletedStagedApps(using: snapshot.apps)
+                if selectedFilter == .active,
+                   let oldId = oldValue,
+                   snapshot.apps.first(where: { $0.appId == oldId })?.rule?.hasActiveLimit == true {
+                    promoteToTopOfVisibleActive(oldId)
+                }
             }
             syncInteractionFreeze()
         }
@@ -134,7 +145,7 @@ final class AppStore: ObservableObject {
         isSortGraceFrozen = false
         hoveredAppId = nil
         expandedAppId = nil
-        stagedApp = nil
+        stagedApps.removeAll()
         activeLimitEditor = nil
         lastActivelyInteracting = false
         pendingForceReorderOnNextSnapshot = true
@@ -148,7 +159,7 @@ final class AppStore: ObservableObject {
         isHoveringAppList = false
         isSortGraceFrozen = false
         hoveredAppId = nil
-        stagedApp = nil
+        stagedApps.removeAll()
         activeLimitEditor = nil
         lastActivelyInteracting = false
     }
@@ -257,11 +268,32 @@ final class AppStore: ObservableObject {
         }
     }
 
+    private func pruneCompletedStagedApps(using apps: [AppTrafficEntry]) {
+        guard !stagedApps.isEmpty else { return }
+        let byId = Dictionary(uniqueKeysWithValues: apps.map { ($0.appId, $0) })
+        stagedApps.removeAll { entry in
+            guard let live = byId[entry.appId] else { return false }
+            if live.isBlocked {
+                return true
+            }
+            // Keep the slot pinned while the user is still editing this expanded row
+            // so setting download limit doesn't shift the card before setting upload limit.
+            if expandedAppId == entry.appId {
+                return false
+            }
+            if live.rule?.hasActiveLimit == true {
+                return true
+            }
+            if selectedFilter == .active {
+                return true
+            }
+            return false
+        }
+    }
+
     private func applySnapshot(_ newSnapshot: DaemonSnapshot) {
         self.snapshot = newSnapshot
-        if let staged = stagedApp, newSnapshot.apps.contains(where: { $0.appId == staged.appId }) {
-            stagedApp = nil
-        }
+        pruneCompletedStagedApps(using: newSnapshot.apps)
         recomputeDisplayRates(resetSmoothing: false)
         let force = pendingForceReorderOnNextSnapshot
         pendingForceReorderOnNextSnapshot = false
@@ -281,12 +313,64 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func stageManualApp(from url: URL) {
-        guard let resolved = AppIdentityResolver.resolve(url: url) else { return }
+    func addManualApps(from urls: [URL]) {
+        var seenIds = Set<String>()
+        var resolvedApps: [AppIdentityResolver.ResolvedApp] = []
+        for url in urls {
+            guard let resolved = AppIdentityResolver.resolve(url: url),
+                  seenIds.insert(resolved.appId).inserted else { continue }
+            resolvedApps.append(resolved)
+        }
+        guard !resolvedApps.isEmpty else { return }
         searchText = ""
 
-        if let existing = snapshot.apps.first(where: { $0.appId == resolved.appId }) {
-            stagedApp = nil
+        let existingById = Dictionary(uniqueKeysWithValues: snapshot.apps.map { ($0.appId, $0) })
+
+        if selectedFilter == .blocked {
+            guard isDaemonConnected else {
+                daemonActionMessage = .requiresDaemon
+                onOpenSettings?()
+                return
+            }
+            stagedApps.removeAll()
+            let targets = resolvedApps.map { resolved -> (appId: String, dl: UInt64?, ul: UInt64?) in
+                let rule = existingById[resolved.appId]?.rule
+                return (resolved.appId, rule?.downloadLimitBps, rule?.uploadLimitBps)
+            }
+            let firstAppId = resolvedApps[0].appId
+            let isSingle = (resolvedApps.count == 1)
+            let client = self.daemonClient
+            workerQueue.async { [weak self] in
+                guard let self else { return }
+                for target in targets {
+                    _ = client.setRule(
+                        appId: target.appId,
+                        downloadLimitBps: target.dl,
+                        uploadLimitBps: target.ul,
+                        blocked: true
+                    )
+                }
+                if let snap = client.getSnapshot() {
+                    DispatchQueue.main.async {
+                        self.applySnapshot(snap)
+                        self.expandedAppId = isSingle ? firstAppId : nil
+                        self.requestScrollFocus(to: firstAppId)
+                    }
+                }
+            }
+            return
+        }
+
+        if resolvedApps.count == 1, let existing = existingById[resolvedApps[0].appId] {
+            if selectedFilter == .limited && !existing.isLimited {
+                if !stagedApps.contains(where: { $0.appId == existing.appId }) {
+                    stagedApps.insert(existing, at: 0)
+                }
+                expandedAppId = existing.appId
+                requestScrollFocus(to: existing.appId)
+                return
+            }
+            stagedApps.removeAll()
             if existing.isBlocked {
                 selectedFilter = .blocked
             } else if existing.isLimited {
@@ -300,23 +384,40 @@ final class AppStore: ObservableObject {
             return
         }
 
-        let entry = AppTrafficEntry(
-            appId: resolved.appId,
-            name: resolved.name,
-            bundlePath: resolved.bundlePath,
-            rxBps: 0,
-            txBps: 0,
-            sessionRxBytes: 0,
-            sessionTxBytes: 0,
-            pids: [],
-            activePortsCount: 0,
-            rule: nil,
-            lastActiveUnixMs: nil
-        )
-        // Assign stagedApp before expandedAppId so expandedAppId.didSet does not clear it.
-        stagedApp = entry
-        expandedAppId = entry.appId
-        requestScrollFocus(to: entry.appId)
+        var newlyStaged: [AppTrafficEntry] = []
+        for resolved in resolvedApps {
+            let existing = existingById[resolved.appId]
+            if selectedFilter == .limited && existing?.isLimited == true {
+                continue
+            }
+            if selectedFilter == .active, let existing {
+                promoteToTopOfVisibleActive(existing.appId)
+                continue
+            }
+            let entry = AppTrafficEntry(
+                appId: resolved.appId,
+                name: resolved.name,
+                bundlePath: resolved.bundlePath,
+                rxBps: 0,
+                txBps: 0,
+                sessionRxBytes: 0,
+                sessionTxBytes: 0,
+                pids: [],
+                activePortsCount: 0,
+                rule: nil,
+                lastActiveUnixMs: nil
+            )
+            newlyStaged.append(entry)
+        }
+
+        if !newlyStaged.isEmpty {
+            let newIds = Set(newlyStaged.map(\.appId))
+            stagedApps = newlyStaged + stagedApps.filter { !newIds.contains($0.appId) }
+        }
+
+        let focusId = newlyStaged.first?.appId ?? resolvedApps[0].appId
+        expandedAppId = focusId
+        requestScrollFocus(to: focusId)
     }
 
     func displayRxBps(for app: AppTrafficEntry) -> UInt64 {
@@ -544,12 +645,18 @@ final class AppStore: ObservableObject {
             }
         }
 
-        if let staged = stagedApp, byId[staged.appId] == nil {
-            let matchesQuery = query.isEmpty
-                || staged.name.lowercased().contains(query)
-                || staged.appId.lowercased().contains(query)
-            if matchesQuery {
-                result.insert(staged, at: 0)
+        if !stagedApps.isEmpty {
+            let stagedIds = Set(stagedApps.map(\.appId))
+            result.removeAll { stagedIds.contains($0.appId) }
+            let prepended = stagedApps.compactMap { staged -> AppTrafficEntry? in
+                let candidate = byId[staged.appId] ?? staged
+                let matchesQuery = query.isEmpty
+                    || candidate.name.lowercased().contains(query)
+                    || candidate.appId.lowercased().contains(query)
+                return matchesQuery ? candidate : nil
+            }
+            if !prepended.isEmpty {
+                result.insert(contentsOf: prepended, at: 0)
             }
         }
 
@@ -580,7 +687,7 @@ final class AppStore: ObservableObject {
             onOpenSettings?()
             return
         }
-        let wasStaged = (stagedApp?.appId == appId)
+        let wasStaged = stagedApps.contains(where: { $0.appId == appId })
         let isLimitedRule = !blocked && (downloadLimitBps != nil || uploadLimitBps != nil)
         let client = self.daemonClient
         workerQueue.async { [weak self] in
@@ -595,14 +702,21 @@ final class AppStore: ObservableObject {
                 DispatchQueue.main.async {
                     self.applySnapshot(snap)
                     if wasStaged && snap.apps.contains(where: { $0.appId == appId }) {
-                        if blocked && self.selectedFilter != .blocked {
-                            self.selectedFilter = .blocked
-                        } else if isLimitedRule && self.selectedFilter == .blocked {
-                            self.selectedFilter = .limited
-                        } else if self.selectedFilter == .active && !blocked {
-                            self.promoteToTopOfVisibleActive(appId)
+                        if blocked {
+                            if self.stagedApps.isEmpty && self.selectedFilter != .blocked {
+                                self.selectedFilter = .blocked
+                                self.requestScrollFocus(to: appId)
+                            } else if !self.stagedApps.isEmpty && self.expandedAppId == appId {
+                                self.expandedAppId = nil
+                            }
+                        } else {
+                            if self.selectedFilter == .active {
+                                self.promoteToTopOfVisibleActive(appId)
+                            } else if isLimitedRule && self.selectedFilter == .blocked && self.stagedApps.isEmpty {
+                                self.selectedFilter = .limited
+                                self.requestScrollFocus(to: appId)
+                            }
                         }
-                        self.requestScrollFocus(to: appId)
                     }
                 }
             }

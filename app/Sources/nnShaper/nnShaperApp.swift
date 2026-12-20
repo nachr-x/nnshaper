@@ -260,7 +260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = true
         panel.treatsFilePackagesAsDirectories = false
         panel.resolvesAliases = true
         panel.allowedContentTypes = [.applicationBundle, .unixExecutable]
@@ -278,8 +278,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
                 }
 
-                if response == .OK, let url = panel.url {
-                    self.store.stageManualApp(from: url)
+                if response == .OK, !panel.urls.isEmpty {
+                    self.store.addManualApps(from: panel.urls)
                 }
 
                 self.popover?.behavior = self.store.isPopoverPinned ? .applicationDefined : .transient

@@ -15,7 +15,7 @@ struct AppRowView: View {
     }
 
     private var isStagedPreset: Bool {
-        store.stagedApp?.appId == app.appId && app.rule == nil
+        store.stagedApps.contains(where: { $0.appId == app.appId }) && app.rule == nil
     }
 
     private var dlSliderBinding: Binding<Double> {

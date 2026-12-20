@@ -359,6 +359,27 @@ struct PopoverView: View {
                                 )
                                 .id(app.appId)
                             }
+                            if store.selectedFilter != .active && store.searchText.isEmpty && canAddRule {
+                                Button(action: onAddApp) {
+                                    Label(L10n.addAppButton(store.lang), systemImage: "plus")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundColor(Theme.electricBlue)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 8)
+                                        .background(Theme.electricBlue.opacity(0.06))
+                                        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
+                                                .stroke(
+                                                    Theme.electricBlue.opacity(0.35),
+                                                    style: StrokeStyle(lineWidth: 1, dash: [4, 3])
+                                                )
+                                        )
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .padding(.top, 2)
+                            }
                         }
                         .padding(.horizontal, 12)
                         .padding(.bottom, 10)
