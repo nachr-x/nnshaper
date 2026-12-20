@@ -85,7 +85,6 @@ final class AppStore: ObservableObject {
             .appendingPathComponent("Library/LaunchAgents/\(Self.launchAgentLabel).plist")
     }
 
-    private let activeMinimumVisibleCount = 7
     private let daemonClient = DaemonClient()
     private let localMonitor = LocalMonitor()
     private let workerQueue = DispatchQueue(label: "dev.nachr.nnshaper.poll", qos: .utility)
@@ -528,18 +527,7 @@ final class AppStore: ObservableObject {
     }
 
     private func computeVisibleActiveIds(from ordered: [AppTrafficEntry]) -> [String] {
-        let unblocked = ordered.filter { !$0.isBlocked }
-        let activeCount = unblocked.filter {
-            (displayRxBps(for: $0) &+ displayTxBps(for: $0)) > 0
-        }.count
-        let targetCount = min(unblocked.count, max(activeMinimumVisibleCount, activeCount))
-        var ids = unblocked.prefix(targetCount).map(\.appId)
-        if let expanded = expandedAppId,
-           unblocked.contains(where: { $0.appId == expanded }),
-           !ids.contains(expanded) {
-            ids.append(expanded)
-        }
-        return ids
+        ordered.filter { !$0.isBlocked }.map(\.appId)
     }
 
     private func refreshAppOrder(force: Bool) {
@@ -592,25 +580,21 @@ final class AppStore: ObservableObject {
             orderedAppIds = merged
         }
 
-        // Freeze visible active slots while user interacts so rows never jump out from under the cursor.
+        // Freeze visible active order while user interacts so rows never jump out from under the cursor,
+        // while still appending any newly appeared unblocked apps at the bottom.
         var mergedVisible: [String] = []
-        mergedVisible.reserveCapacity(max(visibleActiveAppIds.count, activeMinimumVisibleCount))
+        mergedVisible.reserveCapacity(merged.count)
         var visibleSeen = Set<String>()
-        for id in visibleActiveAppIds where byId[id] != nil {
-            mergedVisible.append(id)
-            visibleSeen.insert(id)
-        }
-        if let expanded = expandedAppId, byId[expanded] != nil, !visibleSeen.contains(expanded) {
-            mergedVisible.append(expanded)
-            visibleSeen.insert(expanded)
-        }
-        if mergedVisible.count < activeMinimumVisibleCount {
-            for id in merged where !visibleSeen.contains(id) && byId[id]?.isBlocked != true {
+        for id in visibleActiveAppIds {
+            if let app = byId[id], !app.isBlocked {
                 mergedVisible.append(id)
                 visibleSeen.insert(id)
-                if mergedVisible.count >= activeMinimumVisibleCount {
-                    break
-                }
+            }
+        }
+        for id in merged where !visibleSeen.contains(id) {
+            if let app = byId[id], !app.isBlocked {
+                mergedVisible.append(id)
+                visibleSeen.insert(id)
             }
         }
         if visibleActiveAppIds != mergedVisible {
