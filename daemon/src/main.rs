@@ -1,9 +1,48 @@
 mod config;
+#[cfg(target_os = "macos")]
 mod monitor;
+#[cfg(target_os = "macos")]
 mod server;
+#[cfg(target_os = "macos")]
 mod shaper;
 
+#[cfg(target_os = "windows")]
+#[path = "windows/monitor.rs"]
+mod monitor;
+#[cfg(target_os = "windows")]
+#[path = "windows/server.rs"]
+mod server;
+#[cfg(target_os = "windows")]
+#[path = "windows/shaper.rs"]
+mod shaper;
+#[cfg(target_os = "windows")]
+#[path = "windows/windivert.rs"]
+mod windivert;
+#[cfg(target_os = "windows")]
+#[path = "windows/wfp.rs"]
+mod wfp;
+#[cfg(target_os = "windows")]
+#[path = "windows/service.rs"]
+mod service;
+
+#[cfg(target_os = "macos")]
 pub(crate) use nnshaperd::{ffi, process, protocol};
+#[cfg(target_os = "windows")]
+pub(crate) use nnshaperd::{process, protocol};
+
+#[cfg(target_os = "windows")]
+fn main() {
+    service::windows_entry();
+}
+
+#[cfg(target_os = "macos")]
+fn main() {
+    macos_impl::main();
+}
+
+#[cfg(target_os = "macos")]
+mod macos_impl {
+use super::{config, monitor, process, server, shaper};
 
 use std::collections::{HashMap, HashSet};
 use std::env;
@@ -64,7 +103,7 @@ fn sync_shaper_once(monitor: &Arc<Mutex<MonitorState>>, shaper: &Arc<Mutex<Shape
     }
 }
 
-fn main() {
+pub fn main() {
     let mut socket_path = DEFAULT_SOCKET_PATH.to_string();
     let mut state_path_arg: Option<PathBuf> = None;
     let mut no_pf = false;
@@ -317,4 +356,5 @@ fn main() {
         eng.shutdown();
     }
     eprintln!("nnshaperd exited cleanly");
+}
 }

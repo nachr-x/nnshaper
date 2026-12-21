@@ -1,8 +1,21 @@
+#[cfg(unix)]
 mod client;
+#[cfg(unix)]
 mod format;
+#[cfg(unix)]
 mod rate;
+#[cfg(unix)]
 mod resolve;
 
+#[cfg(not(unix))]
+fn main() {
+    eprintln!("nnshaper CLI is currently supported on macOS/Unix only.");
+    std::process::exit(1);
+}
+
+#[cfg(unix)]
+mod unix_cli {
+use super::{client, format, rate, resolve};
 use std::env;
 use std::process;
 
@@ -38,7 +51,7 @@ enum ListFilter {
     Blocked,
 }
 
-fn main() {
+pub fn main() {
     match run() {
         Ok(()) => {}
         Err(CliError::Usage(msg)) => {
@@ -494,4 +507,10 @@ TARGET EXAMPLES:
     \"Google Chrome\", chrome, curl, /Applications/Safari.app
 "
     );
+}
+}
+
+#[cfg(unix)]
+fn main() {
+    unix_cli::main();
 }

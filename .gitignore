@@ -12,3 +12,9 @@ app/.swiftpm/
 
 # Local design drafts
 design/
+
+# Windows Tauri UI build outputs
+win-app/node_modules/
+win-app/dist/
+win-app/src-tauri/target/
+win-app/src-tauri/resources/daemon/

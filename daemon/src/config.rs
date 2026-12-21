@@ -1,5 +1,6 @@
 use std::fs;
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,7 +12,12 @@ use serde::{Deserialize, Serialize};
 use crate::protocol::AppRule;
 use crate::shaper::ShaperEngine;
 
+#[cfg(target_os = "macos")]
 pub const DEFAULT_STATE_PATH: &str = "/Library/Application Support/nnShaper/state.json";
+#[cfg(target_os = "windows")]
+pub const DEFAULT_STATE_PATH: &str = r"C:\ProgramData\nnShaper\state.json";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub const DEFAULT_STATE_PATH: &str = "state.json";
 pub const STATE_SCHEMA_VERSION: u32 = 1;
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -163,8 +169,13 @@ pub fn save_state_atomic(path: &Path, state: &PersistedState) -> std::io::Result
         let mut file = fs::File::create(&tmp_path)?;
         file.write_all(payload.as_bytes())?;
         file.sync_all()?;
+        #[cfg(unix)]
         fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o644))?;
         drop(file);
+        #[cfg(windows)]
+        if path.exists() {
+            let _ = fs::remove_file(path);
+        }
         fs::rename(&tmp_path, path)?;
         Ok(())
     })();
