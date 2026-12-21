@@ -3,7 +3,7 @@ name = "nnshaperd"
 version = "0.1.0"
 edition = "2021"
 description = "Native Network Shaper privileged daemon for macOS (pf/dummynet + per-app process attribution)"
-license = "MIT"
+license = "GPL-3.0"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

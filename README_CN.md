@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/技术栈-SwiftUI%20%2B%20Rust-3B82F6?style=flat-square" alt="SwiftUI + Rust" />
   <img src="https://img.shields.io/badge/内核引擎-pf%20%2B%20dummynet-8B5CF6?style=flat-square" alt="pf + dummynet" />
   <a href="https://github.com/nachr-x/nnshaper/releases/latest"><img src="https://img.shields.io/badge/版本-v0.1.0-D946EF?style=flat-square" alt="版本 v0.1.0" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/协议-MIT-10B981?style=flat-square" alt="协议 MIT" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/协议-GPL--3.0-10B981?style=flat-square" alt="协议 GPL-3.0" /></a>
 </p>
 
 <p align="center">
@@ -120,4 +120,4 @@ nnshaper -q limit chrome --down 2MB  # 静默模式（不输出确认信息）
 
 ## 开源协议
 
-基于 [MIT License](LICENSE) 协议开源。
+基于 [GPL-3.0](LICENSE) 协议开源。

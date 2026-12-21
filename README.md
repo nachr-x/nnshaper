@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/Built%20with-SwiftUI%20%2B%20Rust-3B82F6?style=flat-square" alt="Built with SwiftUI + Rust" />
   <img src="https://img.shields.io/badge/Engine-pf%20%2B%20dummynet-8B5CF6?style=flat-square" alt="Engine pf + dummynet" />
   <a href="https://github.com/nachr-x/nnshaper/releases/latest"><img src="https://img.shields.io/badge/Release-v0.1.0-D946EF?style=flat-square" alt="Release v0.1.0" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-10B981?style=flat-square" alt="License MIT" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-10B981?style=flat-square" alt="License GPL-3.0" /></a>
 </p>
 
 <p align="center">
@@ -120,4 +120,4 @@ nnshaper -q limit chrome --down 2MB  # suppress stdout confirmation
 
 ## License
 
-Licensed under the [MIT License](LICENSE).
+Licensed under the [GNU General Public License v3.0](LICENSE).
