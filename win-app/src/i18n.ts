@@ -1,0 +1,108 @@
+import { AppLanguage, ResolvedLanguage } from "./types";
+
+export function resolveLanguage(pref: AppLanguage): ResolvedLanguage {
+  if (pref === "en") return "en";
+  if (pref === "zh-Hans") return "zh-Hans";
+  const nav = (navigator.language || "en").toLowerCase();
+  return nav.startsWith("zh") ? "zh-Hans" : "en";
+}
+
+export function t(en: string, zh: string, lang: ResolvedLanguage): string {
+  return lang === "zh-Hans" ? zh : en;
+}
+
+export const strings = {
+  settingsTitle: (l: ResolvedLanguage) => t("nnShaper Settings", "nnShaper 设置", l),
+  settingsSubtitle: (l: ResolvedLanguage) =>
+    t(
+      "Windows Native Network Shaper · WFP + WinDivert",
+      "Windows 原生网络限速器 · WFP + WinDivert",
+      l
+    ),
+  statusActive: (l: ResolvedLanguage) => t("Kernel Shaper Active", "内核限速运行中", l),
+  statusPaused: (l: ResolvedLanguage) => t("Shaper Paused", "限速已暂停", l),
+  statusMonitorOnly: (l: ResolvedLanguage) =>
+    t("Monitor Only · Enable Shaper", "仅监控 · 启用限速引擎", l),
+  download: (l: ResolvedLanguage) => t("Download", "下载", l),
+  upload: (l: ResolvedLanguage) => t("Upload", "上传", l),
+  tabActive: (l: ResolvedLanguage) => t("Active", "活跃", l),
+  tabLimited: (l: ResolvedLanguage) => t("Limited", "已限速", l),
+  tabBlocked: (l: ResolvedLanguage) => t("Blocked", "已拦截", l),
+  searchPlaceholder: (l: ResolvedLanguage) => t("Filter apps...", "搜索应用...", l),
+  addAppTitle: (l: ResolvedLanguage) => t("Add App Rule...", "添加应用规则...", l),
+  badgeBlocked: (l: ResolvedLanguage) => t("Blocked", "已拦截", l),
+  badgePreset: (l: ResolvedLanguage) => t("Preset", "预设", l),
+  presetHint: (l: ResolvedLanguage) =>
+    t("Set a speed limit or block access", "设置限速或禁止联网", l),
+  downloadLimit: (l: ResolvedLanguage) => t("Download Limit", "下载限速", l),
+  uploadLimit: (l: ResolvedLanguage) => t("Upload Limit", "上传限速", l),
+  unlimited: (l: ResolvedLanguage) => t("Unlimited", "无限制", l),
+  blockNetwork: (l: ResolvedLanguage) => t("Block Network", "禁止联网", l),
+  blockNetworkDesc: (l: ResolvedLanguage) =>
+    t("Zero-first-packet WFP block", "WFP 零首包阻断", l),
+  apply: (l: ResolvedLanguage) => t("Apply", "应用", l),
+  cancel: (l: ResolvedLanguage) => t("Cancel", "取消", l),
+  clearRule: (l: ResolvedLanguage) => t("Clear Rule", "清除规则", l),
+  emptyActive: (l: ResolvedLanguage) =>
+    t("Waiting for active network traffic...", "等待网络流量...", l),
+  emptyActiveMonitorOnly: (l: ResolvedLanguage) =>
+    t(
+      "Install nnshaperd service to view per-app traffic & limits.",
+      "安装 nnshaperd 服务以查看单应用流量与限速。",
+      l
+    ),
+  emptyLimited: (l: ResolvedLanguage) => t("No throttled apps", "暂无已限速应用", l),
+  emptyBlocked: (l: ResolvedLanguage) => t("No blocked apps", "暂无已拦截应用", l),
+  noMatchingApps: (q: string, l: ResolvedLanguage) =>
+    t(`No apps matching "${q}"`, `未找到匹配“${q}”的应用`, l),
+  sessionPrefix: (l: ResolvedLanguage) => t("Session:", "本次:", l),
+  resetAll: (l: ResolvedLanguage) => t("Reset All Rules", "重置全部规则", l),
+  quit: (l: ResolvedLanguage) => t("Quit nnShaper", "退出 nnShaper", l),
+  pinHelp: (pinned: boolean, l: ResolvedLanguage) =>
+    pinned
+      ? t("Unpin Panel (auto-hide)", "取消固定面板（自动收起）", l)
+      : t("Pin Panel (keep open)", "固定面板（保持显示）", l),
+  settingsHelp: (l: ResolvedLanguage) => t("Preferences & Service Setup", "偏好设置与服务管理", l),
+  openSettings: (l: ResolvedLanguage) => t("Open Settings", "打开设置", l),
+  hidePill: (l: ResolvedLanguage) => t("Hide Speed Pill", "隐藏悬浮网速条", l),
+  openPanel: (l: ResolvedLanguage) => t("Show Panel", "显示主面板", l),
+  minus60s: (l: ResolvedLanguage) => t("-60s", "-60秒", l),
+  minus30s: (l: ResolvedLanguage) => t("-30s", "-30秒", l),
+  now: (l: ResolvedLanguage) => t("now", "现在", l),
+  serviceCardTitle: (l: ResolvedLanguage) =>
+    t("Privileged Shaper Service (nnshaperd)", "特权限速服务 (nnshaperd)", l),
+  serviceRunning: (l: ResolvedLanguage) => t("Installed & Running", "已安装并运行", l),
+  serviceNotRunning: (l: ResolvedLanguage) => t("Not Installed / Stopped", "未安装或未运行", l),
+  serviceDesc: (l: ResolvedLanguage) =>
+    t(
+      "Installs nnshaperd.exe as a Windows Service (LocalSystem) so ETW monitoring, WFP blocking, and WinDivert shaping run silently without repeated UAC prompts.",
+      "将 nnshaperd.exe 安装为 Windows 系统服务（LocalSystem），使 ETW 监控、WFP 断网与 WinDivert 限速静默生效，无需反复触发 UAC 弹窗。",
+      l
+    ),
+  installService: (l: ResolvedLanguage) => t("Install & Start Service", "安装并启动服务", l),
+  reinstallService: (l: ResolvedLanguage) => t("Reinstall Service", "重新安装服务", l),
+  uninstallService: (l: ResolvedLanguage) => t("Uninstall", "卸载", l),
+  serviceInstalledOk: (l: ResolvedLanguage) =>
+    t("Service installed and started successfully.", "服务已安装并成功启动。", l),
+  serviceUninstalledOk: (l: ResolvedLanguage) =>
+    t("Service stopped and removed.", "服务已停止并卸载。", l),
+  languageTitle: (l: ResolvedLanguage) => t("Language", "界面语言", l),
+  langSystem: (l: ResolvedLanguage) => t("System", "跟随系统", l),
+  speedUnitTitle: (l: ResolvedLanguage) => t("Speed Display Unit", "速率显示单位", l),
+  noiseFilterTitle: (l: ResolvedLanguage) => t("Idle Noise Filter", "静默流量过滤", l),
+  noiseFilterDesc: (l: ResolvedLanguage) =>
+    t("Hide background chatter below threshold", "隐藏低于阈值的微弱后台流量", l),
+  noiseOff: (l: ResolvedLanguage) => t("Off", "关闭", l),
+  showPillTitle: (l: ResolvedLanguage) => t("Floating Speed Pill", "桌面悬浮网速条", l),
+  showPillDesc: (l: ResolvedLanguage) =>
+    t("Draggable always-on-top mini speed monitor", "可拖动置顶的迷你实时网速胶囊", l),
+  launchAtLoginTitle: (l: ResolvedLanguage) => t("Launch at Login", "开机自动启动", l),
+  launchAtLoginDesc: (l: ResolvedLanguage) =>
+    t("Automatically start nnShaper on Windows sign-in", "登录 Windows 时自动启动网速监控", l),
+  settingsFooter: (l: ResolvedLanguage) =>
+    t(
+      "Windows Service (nnshaperd) · WFP + WinDivert targeted shaping · Zero routing conflict with VPN & proxies",
+      "Windows 服务 (nnshaperd) · WFP + WinDivert 靶向限速 · 不修改系统路由表，兼容 VPN 与代理",
+      l
+    ),
+};
