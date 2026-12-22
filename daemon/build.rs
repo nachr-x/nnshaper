@@ -50,9 +50,36 @@ fn build_macos() {
 
 fn build_windows() {
     println!("cargo:rerun-if-env-changed=WINDIVERT_DIR");
-    let wd_dir = env::var("WINDIVERT_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(r"C:\Users\nachr\tools\WinDivert-2.2.2-A\x64"));
+
+    let wd_dir = match env::var("WINDIVERT_DIR") {
+        Ok(val) if !val.trim().is_empty() => {
+            let p = PathBuf::from(val.trim());
+            if p.join("WinDivert.lib").exists() {
+                p
+            } else if p.join("x64").join("WinDivert.lib").exists() {
+                p.join("x64")
+            } else {
+                p
+            }
+        }
+        _ => {
+            let manifest_dir =
+                PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set"));
+            let repo_root = manifest_dir.parent().unwrap_or(&manifest_dir);
+            repo_root
+                .join("build")
+                .join("deps")
+                .join("WinDivert-2.2.2-A")
+                .join("x64")
+        }
+    };
+
+    if !wd_dir.join("WinDivert.lib").exists() {
+        panic!(
+            "WinDivert.lib not found in '{}'. Run .\\scripts\\build-windows.ps1 to download WinDivert 2.2.2-A automatically, or set WINDIVERT_DIR to your WinDivert x64 directory.",
+            wd_dir.display()
+        );
+    }
 
     println!("cargo:rustc-link-search=native={}", wd_dir.display());
     println!("cargo:rustc-link-lib=WinDivert");
