@@ -197,12 +197,21 @@ fn settings_file_path() -> PathBuf {
     }
 }
 
+pub fn normalize_noise_threshold(val: u64) -> u64 {
+    if val == 0 {
+        0
+    } else {
+        default_noise_threshold()
+    }
+}
+
 pub fn load_settings() -> UiSettings {
     let path = settings_file_path();
     let mut settings = fs::read_to_string(&path)
         .ok()
         .and_then(|raw| serde_json::from_str::<UiSettings>(&raw).ok())
         .unwrap_or_default();
+    settings.noise_threshold = normalize_noise_threshold(settings.noise_threshold);
     settings.launch_at_login = is_launch_at_login_enabled();
     settings
 }
@@ -516,7 +525,7 @@ pub fn is_zh_language(lang_pref: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_zh_language;
+    use super::{is_zh_language, normalize_noise_threshold};
 
     #[test]
     fn explicit_language_preferences() {
@@ -524,5 +533,13 @@ mod tests {
         assert!(is_zh_language("zh-CN"));
         assert!(!is_zh_language("en"));
         assert!(!is_zh_language("en-US"));
+    }
+
+    #[test]
+    fn normalize_noise_threshold_maps_legacy_values() {
+        assert_eq!(normalize_noise_threshold(0), 0);
+        assert_eq!(normalize_noise_threshold(1024), 1024);
+        assert_eq!(normalize_noise_threshold(5120), 1024);
+        assert_eq!(normalize_noise_threshold(10240), 1024);
     }
 }

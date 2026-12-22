@@ -91,7 +91,7 @@ export const strings = {
   speedUnitTitle: (l: ResolvedLanguage) => t("Speed Display Unit", "速率显示单位", l),
   noiseFilterTitle: (l: ResolvedLanguage) => t("Idle Noise Filter", "静默流量过滤", l),
   noiseFilterDesc: (l: ResolvedLanguage) =>
-    t("Hide background chatter below threshold", "隐藏低于阈值的微弱后台流量", l),
+    t("Zero out floating speed pill below threshold", "悬浮网速条低于阈值时显示为 0", l),
   noiseOff: (l: ResolvedLanguage) => t("Off", "关闭", l),
   showPillTitle: (l: ResolvedLanguage) => t("Floating Speed Pill", "桌面悬浮网速条", l),
   showPillDesc: (l: ResolvedLanguage) =>

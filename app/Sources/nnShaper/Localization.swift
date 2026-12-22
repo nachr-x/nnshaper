@@ -380,8 +380,8 @@ enum L10n {
 
     static func idleNoiseFilterDesc(_ lang: ResolvedLanguage) -> String {
         t(
-            "Hide background chatter below threshold",
-            "隐藏低于阈值的微弱后台流量",
+            "Zero out menu bar speed below threshold",
+            "菜单栏网速低于阈值时显示为 0",
             lang
         )
     }

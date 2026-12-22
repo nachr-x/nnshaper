@@ -136,7 +136,7 @@ struct SettingsWindowView: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 215)
+                    .frame(width: 140)
                 }
 
                 Divider()

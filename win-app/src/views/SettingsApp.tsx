@@ -14,8 +14,6 @@ import appIconUrl from "../assets/app-icon.png";
 const NOISE_OPTIONS = [
   { val: 0, label: (l: "en" | "zh-Hans") => strings.noiseOff(l) },
   { val: 1024, label: () => "1 KB/s" },
-  { val: 5120, label: () => "5 KB/s" },
-  { val: 10240, label: () => "10 KB/s" },
 ];
 
 export const SettingsApp: React.FC = () => {

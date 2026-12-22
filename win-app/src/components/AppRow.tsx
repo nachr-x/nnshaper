@@ -3,8 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { AppTrafficEntry, LimitDirection, ResolvedLanguage, SpeedUnit } from "../types";
 import {
   bpsFromSlider,
-  formatDisplayRate,
   formatLimitBadgeRate,
+  formatRate,
   parseCustomRateInput,
   presetOptions,
   sliderFromBps,
@@ -17,7 +17,6 @@ interface AppRowProps {
   app: AppTrafficEntry;
   lang: ResolvedLanguage;
   speedUnit: SpeedUnit;
-  noiseThreshold: number;
   isExpanded: boolean;
   isStagedPreset: boolean;
   shaperAvailable: boolean;
@@ -30,7 +29,6 @@ export const AppRow: React.FC<AppRowProps> = ({
   app,
   lang,
   speedUnit,
-  noiseThreshold,
   isExpanded,
   isStagedPreset,
   shaperAvailable,
@@ -242,12 +240,8 @@ export const AppRow: React.FC<AppRowProps> = ({
             {isStagedPreset
               ? strings.presetHint(lang)
               : isBlocked
-              ? formatDisplayRate(0, speedUnit, noiseThreshold)
-              : `↓ ${formatDisplayRate(app.rx_bps, speedUnit, noiseThreshold)} · ↑ ${formatDisplayRate(
-                  app.tx_bps,
-                  speedUnit,
-                  noiseThreshold
-                )}`}
+              ? formatRate(0, speedUnit)
+              : `↓ ${formatRate(app.rx_bps, speedUnit)} · ↑ ${formatRate(app.tx_bps, speedUnit)}`}
           </div>
         </div>
 

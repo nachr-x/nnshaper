@@ -10,7 +10,7 @@ import {
   SnapshotPayload,
   UiSettings,
 } from "../types";
-import { formatBytesTotal, formatDisplayRate } from "../format";
+import { formatBytesTotal, formatRate } from "../format";
 import { resolveLanguage, strings } from "../i18n";
 import { Sparkline } from "../components/Sparkline";
 import { AppRow } from "../components/AppRow";
@@ -278,7 +278,7 @@ export const PopoverApp: React.FC = () => {
               {strings.download(lang)}
             </div>
             <div className="speed-val mono" style={{ color: "var(--electric-blue)" }}>
-              ↓ {formatDisplayRate(snapshot.global_rx_bps, settings.speed_unit, settings.noise_threshold)}
+              ↓ {formatRate(snapshot.global_rx_bps, settings.speed_unit)}
             </div>
           </div>
           <div style={{ textAlign: "right" }}>
@@ -287,7 +287,7 @@ export const PopoverApp: React.FC = () => {
               {strings.upload(lang)}
             </div>
             <div className="speed-val mono" style={{ color: "var(--emerald-green)" }}>
-              ↑ {formatDisplayRate(snapshot.global_tx_bps, settings.speed_unit, settings.noise_threshold)}
+              ↑ {formatRate(snapshot.global_tx_bps, settings.speed_unit)}
             </div>
           </div>
         </div>
@@ -362,7 +362,6 @@ export const PopoverApp: React.FC = () => {
               app={app}
               lang={lang}
               speedUnit={settings.speed_unit}
-              noiseThreshold={settings.noise_threshold}
               isExpanded={expandedId === app.app_id}
               isStagedPreset={
                 stagedApps.some((s) => s.app_id.toLowerCase() === app.app_id.toLowerCase()) &&

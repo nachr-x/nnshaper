@@ -86,6 +86,7 @@ pub fn update_settings(
     let hide_fullscreen_changed =
         current.hide_pill_in_fullscreen != settings.hide_pill_in_fullscreen;
     let mut updated = settings;
+    updated.noise_threshold = system::normalize_noise_threshold(updated.noise_threshold);
     updated.pill_x = current.pill_x;
     updated.pill_y = current.pill_y;
     system::save_settings(&updated);

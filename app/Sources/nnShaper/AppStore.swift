@@ -7,7 +7,6 @@ final class AppStore: ObservableObject {
     @Published var snapshot: DaemonSnapshot = .empty
     @Published var menuBarRxBps: UInt64 = 0
     @Published var menuBarTxBps: UInt64 = 0
-    @Published var displayAppRates: [String: DisplayRate] = [:]
     @Published private(set) var orderedAppIds: [String] = []
     @Published private(set) var visibleActiveAppIds: [String] = []
     @Published private(set) var stagedApps: [AppTrafficEntry] = []
@@ -91,7 +90,6 @@ final class AppStore: ObservableObject {
     private var timer: Timer?
     private var smoothedMenuBarRx: Double = 0
     private var smoothedMenuBarTx: Double = 0
-    private var smoothedAppRates: [String: (rx: Double, tx: Double)] = [:]
     private var appLastActiveTime: [String: Double] = [:]
     private var isHoveringAppList: Bool = false
     private var isSortGraceFrozen: Bool = false
@@ -420,11 +418,11 @@ final class AppStore: ObservableObject {
     }
 
     func displayRxBps(for app: AppTrafficEntry) -> UInt64 {
-        displayAppRates[app.appId]?.rx ?? app.rxBps
+        app.rxBps
     }
 
     func displayTxBps(for app: AppTrafficEntry) -> UInt64 {
-        displayAppRates[app.appId]?.tx ?? app.txBps
+        app.txBps
     }
 
     private func recomputeDisplayRates(resetSmoothing: Bool) {
@@ -448,20 +446,9 @@ final class AppStore: ObservableObject {
             menuBarTxBps = nextTx
         }
 
-        var nextSmoothed: [String: (rx: Double, tx: Double)] = [:]
-        var nextAppRates: [String: DisplayRate] = [:]
-        nextSmoothed.reserveCapacity(snapshot.apps.count)
-        nextAppRates.reserveCapacity(snapshot.apps.count)
         let nowSec = Date().timeIntervalSince1970
-
         for app in snapshot.apps {
-            var state = smoothedAppRates[app.appId] ?? (rx: 0.0, tx: 0.0)
-            let appRx = filterRate(raw: app.rxBps, smoothed: &state.rx, threshold: threshold, reset: resetSmoothing)
-            let appTx = filterRate(raw: app.txBps, smoothed: &state.tx, threshold: threshold, reset: resetSmoothing)
-            nextSmoothed[app.appId] = state
-            nextAppRates[app.appId] = DisplayRate(rx: appRx, tx: appTx)
-
-            if (appRx &+ appTx) > 0 {
+            if (app.rxBps &+ app.txBps) > 0 {
                 appLastActiveTime[app.appId] = nowSec
             } else if appLastActiveTime[app.appId] == nil,
                       let daemonMs = app.lastActiveUnixMs,
@@ -473,11 +460,6 @@ final class AppStore: ObservableObject {
         if appLastActiveTime.count > 200 {
             let liveIds = Set(snapshot.apps.map(\.appId))
             appLastActiveTime = appLastActiveTime.filter { liveIds.contains($0.key) }
-        }
-
-        smoothedAppRates = nextSmoothed
-        if displayAppRates != nextAppRates {
-            displayAppRates = nextAppRates
         }
     }
 

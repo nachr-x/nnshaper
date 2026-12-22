@@ -17,15 +17,6 @@ export function formatRate(bytesPerSec: number, unit: SpeedUnit = "MB/s"): strin
   }
 }
 
-export function formatDisplayRate(
-  bytesPerSec: number,
-  unit: SpeedUnit,
-  threshold: number
-): string {
-  const effective = bytesPerSec < threshold ? 0 : bytesPerSec;
-  return formatRate(effective, unit);
-}
-
 export interface FormattedRateParts {
   value: string;
   unit: string;
