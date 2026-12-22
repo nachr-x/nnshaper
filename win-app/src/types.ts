@@ -52,6 +52,8 @@ export interface UiSettings {
   speed_unit: SpeedUnit;
   noise_threshold: number;
   show_pill: boolean;
+  pill_muted: boolean;
+  hide_pill_in_fullscreen: boolean;
   pill_x: number | null;
   pill_y: number | null;
   launch_at_login: boolean;

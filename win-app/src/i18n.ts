@@ -96,6 +96,13 @@ export const strings = {
   showPillTitle: (l: ResolvedLanguage) => t("Floating Speed Pill", "桌面悬浮网速条", l),
   showPillDesc: (l: ResolvedLanguage) =>
     t("Draggable always-on-top mini speed monitor", "可拖动置顶的迷你实时网速胶囊", l),
+  pillMutedTitle: (l: ResolvedLanguage) => t("Muted Gray Style", "低调单色灰", l),
+  pillMutedDesc: (l: ResolvedLanguage) =>
+    t("Neutral translucent gray with monochrome text", "中性半透明灰底与单色文字，降低视觉干扰", l),
+  hidePillFullscreenTitle: (l: ResolvedLanguage) =>
+    t("Auto-Hide in Fullscreen", "全屏时自动隐藏", l),
+  hidePillFullscreenDesc: (l: ResolvedLanguage) =>
+    t("Hide automatically during fullscreen games or video", "运行全屏游戏或视频时自动隐藏悬浮条", l),
   launchAtLoginTitle: (l: ResolvedLanguage) => t("Launch at Login", "开机自动启动", l),
   launchAtLoginDesc: (l: ResolvedLanguage) =>
     t("Automatically start nnShaper on Windows sign-in", "登录 Windows 时自动启动网速监控", l),

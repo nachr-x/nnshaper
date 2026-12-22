@@ -28,24 +28,24 @@
       },
       {
         "label": "pill",
-        "title": "nnShaper Speed",
+        "title": "",
         "url": "index.html?view=pill",
-        "width": 118,
-        "height": 42,
+        "width": 80,
+        "height": 36,
         "decorations": false,
-        "transparent": false,
+        "transparent": true,
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "resizable": false,
-        "visible": true,
-        "shadow": true
+        "visible": false,
+        "shadow": false
       },
       {
         "label": "settings",
         "title": "nnShaper Settings",
         "url": "index.html?view=settings",
         "width": 500,
-        "height": 610,
+        "height": 675,
         "resizable": false,
         "visible": false,
         "center": true

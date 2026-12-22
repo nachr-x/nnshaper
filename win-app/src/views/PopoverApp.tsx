@@ -21,6 +21,8 @@ const DEFAULT_SETTINGS: UiSettings = {
   speed_unit: "MB/s",
   noise_threshold: 1024,
   show_pill: true,
+  pill_muted: false,
+  hide_pill_in_fullscreen: true,
   pill_x: null,
   pill_y: null,
   launch_at_login: false,

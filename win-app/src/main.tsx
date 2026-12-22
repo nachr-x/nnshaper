@@ -7,6 +7,7 @@ import { SettingsApp } from "./views/SettingsApp";
 
 const params = new URLSearchParams(window.location.search);
 const view = params.get("view") || "popover";
+document.documentElement.dataset.view = view;
 
 const Root = view === "pill" ? PillApp : view === "settings" ? SettingsApp : PopoverApp;
 

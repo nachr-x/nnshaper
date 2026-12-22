@@ -1,10 +1,41 @@
 import React, { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { InitialState, SnapshotPayload, UiSettings } from "../types";
-import { formatCompactPillRate } from "../format";
-import { resolveLanguage, strings } from "../i18n";
+import { formatCompactPillParts } from "../format";
+import { resolveLanguage } from "../i18n";
+
+const DownArrow: React.FC = () => (
+  <svg
+    className="pill-arrow"
+    viewBox="0 0 10 10"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.7"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M5 1.5v7" />
+    <path d="M2.25 5.75 5 8.5l2.75-2.75" />
+  </svg>
+);
+
+const UpArrow: React.FC = () => (
+  <svg
+    className="pill-arrow"
+    viewBox="0 0 10 10"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.7"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M5 8.5v-7" />
+    <path d="M2.25 4.25 5 1.5l2.75 2.75" />
+  </svg>
+);
 
 export const PillApp: React.FC = () => {
   const [payload, setPayload] = useState<SnapshotPayload>({
@@ -26,13 +57,15 @@ export const PillApp: React.FC = () => {
     speed_unit: "MB/s",
     noise_threshold: 1024,
     show_pill: true,
+    pill_muted: false,
+    hide_pill_in_fullscreen: true,
     pill_x: null,
     pill_y: null,
     launch_at_login: false,
   });
-  const [ctxOpen, setCtxOpen] = useState(false);
   const downPos = useRef<{ x: number; y: number } | null>(null);
   const dragging = useRef(false);
+  const dragInFlight = useRef(false);
 
   useEffect(() => {
     invoke<InitialState>("get_initial_state").then((init) => {
@@ -48,103 +81,92 @@ export const PillApp: React.FC = () => {
   }, []);
 
   const lang = resolveLanguage(settings.language);
-  const up = formatCompactPillRate(
-    payload.snapshot.global_tx_bps,
-    settings.speed_unit,
-    settings.noise_threshold
-  );
-  const down = formatCompactPillRate(
+  const down = formatCompactPillParts(
     payload.snapshot.global_rx_bps,
     settings.speed_unit,
     settings.noise_threshold
   );
+  const up = formatCompactPillParts(
+    payload.snapshot.global_tx_bps,
+    settings.speed_unit,
+    settings.noise_threshold
+  );
 
-  const handleMouseDown = (e: React.MouseEvent) => {
-    if (e.button !== 0 || ctxOpen) return;
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
     downPos.current = { x: e.screenX, y: e.screenY };
     dragging.current = false;
+    dragInFlight.current = false;
+    invoke("begin_pill_drag");
   };
 
-  const handleMouseMove = async (e: React.MouseEvent) => {
-    if (!downPos.current || dragging.current) return;
-    const dx = Math.abs(e.screenX - downPos.current.x);
-    const dy = Math.abs(e.screenY - downPos.current.y);
-    if (dx > 4 || dy > 4) {
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!downPos.current) return;
+    if (!dragging.current) {
+      const dx = Math.abs(e.screenX - downPos.current.x);
+      const dy = Math.abs(e.screenY - downPos.current.y);
+      if (dx <= 4 && dy <= 4) return;
       dragging.current = true;
-      downPos.current = null;
-      await getCurrentWindow().startDragging();
+    }
+    if (!dragInFlight.current) {
+      dragInFlight.current = true;
+      invoke("move_pill_drag").finally(() => {
+        dragInFlight.current = false;
+      });
     }
   };
 
-  const handleMouseUp = (e: React.MouseEvent) => {
-    if (e.button !== 0 || ctxOpen) return;
-    if (downPos.current && !dragging.current) {
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    if (dragging.current) {
+      downPos.current = null;
+      dragging.current = false;
+      invoke("end_pill_drag");
+    } else if (downPos.current) {
+      downPos.current = null;
+      dragging.current = false;
       invoke("toggle_popover_near_pill");
     }
-    downPos.current = null;
-    dragging.current = false;
   };
 
-  if (ctxOpen) {
-    return (
-      <div
-        className="pill-ctx-menu"
-        onMouseLeave={() => setCtxOpen(false)}
-      >
-        <button
-          className="inline-btn"
-          style={{ padding: "3px 6px", fontSize: 10 }}
-          onClick={() => {
-            setCtxOpen(false);
-            invoke("toggle_popover_near_pill");
-          }}
-        >
-          {lang === "zh-Hans" ? "面板" : "Panel"}
-        </button>
-        <button
-          className="inline-btn"
-          style={{ padding: "3px 6px", fontSize: 10 }}
-          onClick={() => {
-            setCtxOpen(false);
-            invoke("open_settings_window");
-          }}
-        >
-          {lang === "zh-Hans" ? "设置" : "Set"}
-        </button>
-        <button
-          className="inline-btn danger"
-          style={{ padding: "3px 6px", fontSize: 10 }}
-          title={strings.hidePill(lang)}
-          onClick={() => {
-            setCtxOpen(false);
-            invoke("hide_pill");
-          }}
-        >
-          ×
-        </button>
-      </div>
-    );
-  }
+  const handleLostPointerCapture = () => {
+    if (dragging.current) {
+      downPos.current = null;
+      dragging.current = false;
+      invoke("end_pill_drag");
+    } else {
+      downPos.current = null;
+    }
+  };
 
   return (
     <div
-      className="pill-root mono"
-      onMouseDown={handleMouseDown}
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
+      className={`pill-root ${settings.pill_muted ? "muted" : ""}`}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onLostPointerCapture={handleLostPointerCapture}
       onContextMenu={(e) => {
         e.preventDefault();
-        setCtxOpen(true);
+        invoke("show_pill_context_menu", { lang });
       }}
-      title={`nnShaper · ↑ ${up} / ↓ ${down}`}
+      title={`nnShaper · ↑ ${up.value} ${up.unit} / ↓ ${down.value} ${down.unit}`}
     >
-      <div className="pill-line" style={{ color: "var(--menu-upload)" }}>
-        <span style={{ fontSize: 10 }}>↑</span>
-        <span>{up}</span>
-      </div>
-      <div className="pill-line" style={{ color: "var(--menu-download)" }}>
-        <span style={{ fontSize: 10 }}>↓</span>
-        <span>{down}</span>
+      <div className="pill-rows">
+        <div className={`pill-metric ${up.active ? "up-active" : "idle"}`}>
+          <UpArrow />
+          <span className="pill-val mono">{up.value}</span>
+          <span className="pill-unit mono">{up.unit}</span>
+        </div>
+        <div className={`pill-metric ${down.active ? "down-active" : "idle"}`}>
+          <DownArrow />
+          <span className="pill-val mono">{down.value}</span>
+          <span className="pill-unit mono">{down.unit}</span>
+        </div>
       </div>
     </div>
   );

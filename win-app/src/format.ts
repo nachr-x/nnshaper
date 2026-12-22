@@ -26,26 +26,51 @@ export function formatDisplayRate(
   return formatRate(effective, unit);
 }
 
+export interface FormattedRateParts {
+  value: string;
+  unit: string;
+  active: boolean;
+}
+
+export function formatCompactPillParts(
+  bytesPerSec: number,
+  unit: SpeedUnit,
+  threshold: number
+): FormattedRateParts {
+  const effective = bytesPerSec < threshold ? 0 : bytesPerSec;
+  if (unit === "MB/s") {
+    if (effective <= 0) return { value: "0.0", unit: "KB/s", active: false };
+    if (effective < 1024) return { value: `${Math.round(effective)}`, unit: "B/s", active: true };
+    if (effective < 1024 * 1024) {
+      return { value: `${Math.round(effective / 1024)}`, unit: "KB/s", active: true };
+    }
+    if (effective < 1024 * 1024 * 1024) {
+      return { value: `${(effective / (1024 * 1024)).toFixed(1)}`, unit: "MB/s", active: true };
+    }
+    return {
+      value: `${(effective / (1024 * 1024 * 1024)).toFixed(1)}`,
+      unit: "GB/s",
+      active: true,
+    };
+  } else {
+    if (effective <= 0) return { value: "0.0", unit: "Kb/s", active: false };
+    const bits = effective * 8;
+    if (bits < 1_000) return { value: `${Math.round(bits)}`, unit: "bps", active: true };
+    if (bits < 1_000_000) return { value: `${Math.round(bits / 1_000)}`, unit: "Kb/s", active: true };
+    if (bits < 1_000_000_000) {
+      return { value: `${(bits / 1_000_000).toFixed(1)}`, unit: "Mb/s", active: true };
+    }
+    return { value: `${(bits / 1_000_000_000).toFixed(1)}`, unit: "Gb/s", active: true };
+  }
+}
+
 export function formatCompactPillRate(
   bytesPerSec: number,
   unit: SpeedUnit,
   threshold: number
 ): string {
-  const effective = bytesPerSec < threshold ? 0 : bytesPerSec;
-  if (unit === "MB/s") {
-    if (effective <= 0) return "0 B/s";
-    if (effective < 1024) return `${Math.round(effective)} B/s`;
-    if (effective < 1024 * 1024) return `${Math.round(effective / 1024)} KB/s`;
-    if (effective < 1024 * 1024 * 1024) return `${(effective / (1024 * 1024)).toFixed(1)} MB/s`;
-    return `${(effective / (1024 * 1024 * 1024)).toFixed(1)} GB/s`;
-  } else {
-    if (effective <= 0) return "0 bps";
-    const bits = effective * 8;
-    if (bits < 1_000) return `${Math.round(bits)} bps`;
-    if (bits < 1_000_000) return `${Math.round(bits / 1_000)} Kb/s`;
-    if (bits < 1_000_000_000) return `${(bits / 1_000_000).toFixed(1)} Mb/s`;
-    return `${(bits / 1_000_000_000).toFixed(1)} Gb/s`;
-  }
+  const parts = formatCompactPillParts(bytesPerSec, unit, threshold);
+  return `${parts.value} ${parts.unit}`;
 }
 
 export function formatBytesTotal(bytes: number): string {

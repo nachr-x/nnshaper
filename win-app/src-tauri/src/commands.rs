@@ -2,6 +2,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use serde::Serialize;
+use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State};
 
 use crate::icon_extract;
@@ -13,6 +14,7 @@ pub struct AppState {
     pub settings: Arc<Mutex<UiSettings>>,
     pub popover_pinned: Arc<Mutex<bool>>,
     pub last_popover_open: Arc<Mutex<Option<Instant>>>,
+    pub pill_drag_offset: Arc<Mutex<Option<(i32, i32)>>>,
 }
 
 #[derive(Serialize)]
@@ -80,6 +82,8 @@ pub fn update_settings(
         system::set_launch_at_login(settings.launch_at_login)?;
     }
     let show_pill_changed = current.show_pill != settings.show_pill;
+    let hide_fullscreen_changed =
+        current.hide_pill_in_fullscreen != settings.hide_pill_in_fullscreen;
     let mut updated = settings;
     updated.pill_x = current.pill_x;
     updated.pill_y = current.pill_y;
@@ -87,14 +91,8 @@ pub fn update_settings(
     *current = updated.clone();
     drop(current);
 
-    if show_pill_changed {
-        if let Some(pill) = app.get_webview_window("pill") {
-            if updated.show_pill {
-                let _ = pill.show();
-            } else {
-                let _ = pill.hide();
-            }
-        }
+    if show_pill_changed || hide_fullscreen_changed {
+        crate::sync_pill_visibility(&app, &updated);
     }
     let _ = app.emit("nnshaper:settings", &updated);
     Ok(updated)
@@ -176,7 +174,7 @@ pub fn position_popover(
 
     if anchor_to_pill {
         if let Some(pill) = app.get_webview_window("pill") {
-            if pill.is_visible().unwrap_or(false) {
+            if crate::is_pill_visible(&pill) {
                 if let (Ok(ppos), Ok(psize)) = (pill.outer_position(), pill.outer_size()) {
                     let x = ppos.x + (psize.width as i32) - pop_w;
                     let above_y = ppos.y - pop_h - gap;
@@ -229,7 +227,178 @@ pub fn hide_pill(app: AppHandle, state: State<'_, AppState>) {
     system::save_settings(&updated);
     *state.settings.lock().unwrap() = updated.clone();
     if let Some(pill) = app.get_webview_window("pill") {
-        let _ = pill.hide();
+        crate::hide_pill_window(&pill);
     }
     let _ = app.emit("nnshaper:settings", &updated);
+}
+
+#[tauri::command]
+pub fn show_pill_context_menu(app: AppHandle, lang: String) -> Result<(), String> {
+    let Some(pill) = app.get_webview_window("pill") else {
+        return Ok(());
+    };
+    let is_zh = lang == "zh-Hans";
+    let panel_label = if is_zh { "显示主面板" } else { "Show Panel" };
+    let settings_label = if is_zh { "打开设置..." } else { "Settings..." };
+    let hide_label = if is_zh {
+        "隐藏悬浮网速条"
+    } else {
+        "Hide Speed Pill"
+    };
+
+    let item_panel = MenuItemBuilder::with_id("pill_toggle_panel", panel_label)
+        .build(&app)
+        .map_err(|e| e.to_string())?;
+    let item_settings = MenuItemBuilder::with_id("pill_open_settings", settings_label)
+        .build(&app)
+        .map_err(|e| e.to_string())?;
+    let item_hide = MenuItemBuilder::with_id("pill_hide", hide_label)
+        .build(&app)
+        .map_err(|e| e.to_string())?;
+
+    let menu = MenuBuilder::new(&app)
+        .items(&[&item_panel, &item_settings])
+        .separator()
+        .item(&item_hide)
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    pill.popup_menu(&menu).map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn get_cursor_pos() -> Option<(i32, i32)> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut pt = POINT::default();
+    unsafe { GetCursorPos(&mut pt).ok()? };
+    Some((pt.x, pt.y))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn get_cursor_pos() -> Option<(i32, i32)> {
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn move_window_no_activate(window: &tauri::WebviewWindow, x: i32, y: i32) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    };
+    if let Ok(hwnd_raw) = window.hwnd() {
+        unsafe {
+            let _ = SetWindowPos(
+                HWND(hwnd_raw.0),
+                HWND::default(),
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn move_window_no_activate(window: &tauri::WebviewWindow, x: i32, y: i32) {
+    let _ = window.set_position(PhysicalPosition::new(x, y));
+}
+
+#[tauri::command]
+pub fn begin_pill_drag(app: AppHandle, state: State<'_, AppState>) {
+    let Some(pill) = app.get_webview_window("pill") else {
+        return;
+    };
+    if let (Some((cx, cy)), Ok(pos)) = (get_cursor_pos(), pill.outer_position()) {
+        *state.pill_drag_offset.lock().unwrap() = Some((cx - pos.x, cy - pos.y));
+    }
+}
+
+#[tauri::command]
+pub fn move_pill_drag(app: AppHandle, state: State<'_, AppState>) {
+    let Some(pill) = app.get_webview_window("pill") else {
+        return;
+    };
+    let Some((cx, cy)) = get_cursor_pos() else {
+        return;
+    };
+    let offset = {
+        let mut guard = state.pill_drag_offset.lock().unwrap();
+        match *guard {
+            Some(off) => off,
+            None => {
+                let Ok(pos) = pill.outer_position() else {
+                    return;
+                };
+                let off = (cx - pos.x, cy - pos.y);
+                *guard = Some(off);
+                off
+            }
+        }
+    };
+    move_window_no_activate(&pill, cx - offset.0, cy - offset.1);
+}
+
+#[tauri::command]
+pub fn end_pill_drag(app: AppHandle, state: State<'_, AppState>) {
+    *state.pill_drag_offset.lock().unwrap() = None;
+    let Some(pill) = app.get_webview_window("pill") else {
+        return;
+    };
+    let (Ok(pos), Ok(size)) = (pill.outer_position(), pill.outer_size()) else {
+        return;
+    };
+    let mut nx = pos.x;
+    let mut ny = pos.y;
+
+    let mon = pill
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten());
+    if let Some(mon) = mon {
+        let scale = mon.scale_factor();
+        let wa = mon.work_area();
+        let wa_left = wa.position.x;
+        let wa_top = wa.position.y;
+        let wa_right = wa_left + wa.size.width as i32;
+        let wa_bottom = wa_top + wa.size.height as i32;
+
+        let pw = size.width as i32;
+        let ph = size.height as i32;
+        let margin = (12.0 * scale).round() as i32;
+        let snap_dist = (22.0 * scale).round() as i32;
+
+        let min_x = wa_left + margin;
+        let max_x = (wa_right - pw - margin).max(min_x);
+        let min_y = wa_top + margin;
+        let max_y = (wa_bottom - ph - margin).max(min_y);
+
+        nx = pos.x.clamp(min_x, max_x);
+        ny = pos.y.clamp(min_y, max_y);
+
+        if (nx - min_x).abs() <= snap_dist {
+            nx = min_x;
+        } else if (max_x - nx).abs() <= snap_dist {
+            nx = max_x;
+        }
+
+        if (ny - min_y).abs() <= snap_dist {
+            ny = min_y;
+        } else if (max_y - ny).abs() <= snap_dist {
+            ny = max_y;
+        }
+
+        if nx != pos.x || ny != pos.y {
+            move_window_no_activate(&pill, nx, ny);
+        }
+    }
+
+    if let Ok(mut s) = state.settings.lock() {
+        s.pill_x = Some(nx);
+        s.pill_y = Some(ny);
+        system::save_settings(&s);
+    }
 }

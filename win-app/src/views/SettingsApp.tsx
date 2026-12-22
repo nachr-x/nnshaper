@@ -25,6 +25,8 @@ export const SettingsApp: React.FC = () => {
     speed_unit: "MB/s",
     noise_threshold: 1024,
     show_pill: true,
+    pill_muted: false,
+    hide_pill_in_fullscreen: true,
     pill_x: null,
     pill_y: null,
     launch_at_login: false,
@@ -238,6 +240,40 @@ export const SettingsApp: React.FC = () => {
             />
             <span className="slider-track" />
           </label>
+        </div>
+
+        <div className={`pill-sub-prefs ${!settings.show_pill ? "disabled" : ""}`}>
+          <div className="pref-row">
+            <div>
+              <div className="pref-title">{strings.pillMutedTitle(lang)}</div>
+              <div className="pref-desc">{strings.pillMutedDesc(lang)}</div>
+            </div>
+            <label className="switch">
+              <input
+                type="checkbox"
+                checked={settings.pill_muted}
+                disabled={!settings.show_pill}
+                onChange={(e) => save({ pill_muted: e.target.checked })}
+              />
+              <span className="slider-track" />
+            </label>
+          </div>
+
+          <div className="pref-row">
+            <div>
+              <div className="pref-title">{strings.hidePillFullscreenTitle(lang)}</div>
+              <div className="pref-desc">{strings.hidePillFullscreenDesc(lang)}</div>
+            </div>
+            <label className="switch">
+              <input
+                type="checkbox"
+                checked={settings.hide_pill_in_fullscreen}
+                disabled={!settings.show_pill}
+                onChange={(e) => save({ hide_pill_in_fullscreen: e.target.checked })}
+              />
+              <span className="slider-track" />
+            </label>
+          </div>
         </div>
 
         <div className="divider" />

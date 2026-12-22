@@ -10,7 +10,11 @@ use std::ptr::null_mut;
 #[cfg(target_os = "windows")]
 use windows::core::PCWSTR;
 #[cfg(target_os = "windows")]
-use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS};
+use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, RECT};
+#[cfg(target_os = "windows")]
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
 #[cfg(target_os = "windows")]
 use windows::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
@@ -19,9 +23,16 @@ use windows::Win32::System::Registry::{
 #[cfg(target_os = "windows")]
 use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
 #[cfg(target_os = "windows")]
-use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+use windows::Win32::UI::Shell::{
+    SHQueryUserNotificationState, ShellExecuteExW, QUNS_PRESENTATION_MODE,
+    QUNS_RUNNING_D3D_FULL_SCREEN, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+};
 #[cfg(target_os = "windows")]
-use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClassNameW, GetDesktopWindow, GetForegroundWindow, GetShellWindow, GetWindowLongW,
+    GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, GWL_STYLE,
+    SW_HIDE, WS_CAPTION,
+};
 
 const RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE_NAME: &str = "nnShaper";
@@ -36,6 +47,10 @@ pub struct UiSettings {
     pub noise_threshold: u64,
     #[serde(default = "default_show_pill")]
     pub show_pill: bool,
+    #[serde(default)]
+    pub pill_muted: bool,
+    #[serde(default = "default_hide_pill_in_fullscreen")]
+    pub hide_pill_in_fullscreen: bool,
     #[serde(default)]
     pub pill_x: Option<i32>,
     #[serde(default)]
@@ -56,6 +71,9 @@ fn default_noise_threshold() -> u64 {
 fn default_show_pill() -> bool {
     true
 }
+fn default_hide_pill_in_fullscreen() -> bool {
+    true
+}
 
 impl Default for UiSettings {
     fn default() -> Self {
@@ -64,11 +82,104 @@ impl Default for UiSettings {
             speed_unit: default_speed_unit(),
             noise_threshold: default_noise_threshold(),
             show_pill: default_show_pill(),
+            pill_muted: false,
+            hide_pill_in_fullscreen: default_hide_pill_in_fullscreen(),
             pill_x: None,
             pill_y: None,
             launch_at_login: false,
         }
     }
+}
+
+#[cfg(target_os = "windows")]
+fn is_foreground_window_fullscreen(pill_hwnd: Option<isize>) -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() {
+            return false;
+        }
+        if fg == GetDesktopWindow() || fg == GetShellWindow() {
+            return false;
+        }
+        if !IsWindowVisible(fg).as_bool() || IsIconic(fg).as_bool() {
+            return false;
+        }
+
+        let mut fg_pid = 0u32;
+        GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+        if fg_pid == std::process::id() {
+            return false;
+        }
+
+        let mut class_buf = [0u16; 64];
+        let class_len = GetClassNameW(fg, &mut class_buf);
+        if class_len > 0 {
+            let class_name = String::from_utf16_lossy(&class_buf[..class_len as usize]);
+            if matches!(
+                class_name.as_str(),
+                "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+            ) {
+                return false;
+            }
+        }
+
+        let fg_mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+        if fg_mon.0.is_null() {
+            return false;
+        }
+        if let Some(raw_pill) = pill_hwnd {
+            let pill_mon = MonitorFromWindow(HWND(raw_pill as *mut c_void), MONITOR_DEFAULTTONEAREST);
+            if !pill_mon.0.is_null() && pill_mon != fg_mon {
+                return false;
+            }
+        }
+
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(fg_mon, &mut mi).as_bool() {
+            return false;
+        }
+
+        let mut win_rect = RECT::default();
+        if GetWindowRect(fg, &mut win_rect).is_err() {
+            return false;
+        }
+
+        let mon = mi.rcMonitor;
+        let covers_monitor = win_rect.left <= mon.left
+            && win_rect.top <= mon.top
+            && win_rect.right >= mon.right
+            && win_rect.bottom >= mon.bottom;
+        if !covers_monitor {
+            return false;
+        }
+
+        let style = GetWindowLongW(fg, GWL_STYLE);
+        let caption = WS_CAPTION.0 as i32;
+        if IsZoomed(fg).as_bool() && (style & caption) == caption {
+            return false;
+        }
+
+        true
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn is_fullscreen_app_active(pill_hwnd: Option<isize>) -> bool {
+    let notif_fullscreen = unsafe {
+        matches!(
+            SHQueryUserNotificationState(),
+            Ok(QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
+        )
+    };
+    notif_fullscreen || is_foreground_window_fullscreen(pill_hwnd)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn is_fullscreen_app_active(_pill_hwnd: Option<isize>) -> bool {
+    false
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
