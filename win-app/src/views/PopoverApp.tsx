@@ -14,6 +14,7 @@ import { formatBytesTotal, formatDisplayRate } from "../format";
 import { resolveLanguage, strings } from "../i18n";
 import { Sparkline } from "../components/Sparkline";
 import { AppRow } from "../components/AppRow";
+import appIconUrl from "../assets/app-icon.png";
 
 const DEFAULT_SETTINGS: UiSettings = {
   language: "system",
@@ -187,23 +188,18 @@ export const PopoverApp: React.FC = () => {
     <div className="popover-root">
       {/* Header */}
       <div className="popover-header">
-        <div
+        <img
+          src={appIconUrl}
+          alt="nnShaper"
+          draggable={false}
           style={{
-            width: 30,
-            height: 30,
+            width: 32,
+            height: 32,
             borderRadius: 7,
-            background: "var(--surface-high)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
             flexShrink: 0,
+            display: "block",
           }}
-        >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-            <path d="M8 19V5M8 5L4 9M8 5L12 9" stroke="var(--emerald-green)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-            <path d="M16 5V19M16 19L12 15M16 19L20 15" stroke="var(--electric-blue)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </div>
+        />
 
         <div style={{ minWidth: 0 }}>
           <div className="app-title-row">

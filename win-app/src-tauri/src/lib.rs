@@ -13,6 +13,40 @@ use tauri::{Emitter, Manager, PhysicalPosition, WindowEvent};
 use commands::{toggle_popover_window, AppState};
 use pipe_client::{DaemonSnapshot, LocalMonitor, SnapshotPayload, SpeedPoint};
 
+#[cfg(target_os = "windows")]
+fn apply_dwm_rounded_corners(window: &tauri::WebviewWindow) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWCP_ROUND, DWMWA_WINDOW_CORNER_PREFERENCE,
+    };
+    if let Ok(hwnd_raw) = window.hwnd() {
+        let pref = DWMWCP_ROUND.0;
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                HWND(hwnd_raw.0),
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                &pref as *const _ as *const std::ffi::c_void,
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn apply_dwm_rounded_corners(_window: &tauri::WebviewWindow) {}
+
+fn is_point_inside_any_work_area(app: &tauri::App, x: i32, y: i32, w: i32, h: i32) -> bool {
+    let monitors = app.available_monitors().unwrap_or_default();
+    monitors.iter().any(|mon| {
+        let wa = mon.work_area();
+        let left = wa.position.x;
+        let top = wa.position.y;
+        let right = left + wa.size.width as i32;
+        let bottom = top + wa.size.height as i32;
+        x >= left && y >= top && (x + w) <= right && (y + h) <= bottom
+    })
+}
+
 fn initial_empty_payload() -> SnapshotPayload {
     SnapshotPayload {
         daemon_connected: false,
@@ -49,17 +83,40 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(app_state)
         .setup(move |app| {
-            // Configure floating pill initial position & visibility
+            // Enable native Win11 DWM rounded corners on borderless opaque windows
+            // (preserving WebView2 ClearType subpixel font rendering on 4K HiDPI).
+            if let Some(pop) = app.get_webview_window("popover") {
+                apply_dwm_rounded_corners(&pop);
+            }
+
+            // Configure floating pill initial position & visibility using monitor work_area()
             if let Some(pill) = app.get_webview_window("pill") {
-                if let (Some(x), Some(y)) = (loaded_settings.pill_x, loaded_settings.pill_y) {
+                apply_dwm_rounded_corners(&pill);
+                let pill_size = pill.outer_size().unwrap_or(tauri::PhysicalSize::new(118, 42));
+                let pw = pill_size.width as i32;
+                let ph = pill_size.height as i32;
+
+                let restored = match (loaded_settings.pill_x, loaded_settings.pill_y) {
+                    (Some(x), Some(y)) if is_point_inside_any_work_area(app, x, y, pw, ph) => {
+                        Some((x, y))
+                    }
+                    _ => None,
+                };
+
+                if let Some((x, y)) = restored {
                     let _ = pill.set_position(PhysicalPosition::new(x, y));
                 } else if let Ok(Some(mon)) = app.primary_monitor() {
-                    let mpos = mon.position();
-                    let msize = mon.size();
-                    let psize = pill.outer_size().unwrap_or(tauri::PhysicalSize::new(118, 42));
-                    let x = mpos.x + msize.width as i32 - psize.width as i32 - 24;
-                    let y = mpos.y + msize.height as i32 - psize.height as i32 - 60;
-                    let _ = pill.set_position(PhysicalPosition::new(x.max(mpos.x), y.max(mpos.y)));
+                    let scale = mon.scale_factor();
+                    let wa = mon.work_area();
+                    let margin = (10.0 * scale).round() as i32;
+                    let w = (118.0 * scale).round() as i32;
+                    let h = (42.0 * scale).round() as i32;
+                    let x = wa.position.x + wa.size.width as i32 - w - margin;
+                    let y = wa.position.y + wa.size.height as i32 - h - margin;
+                    let _ = pill.set_position(PhysicalPosition::new(
+                        x.max(wa.position.x),
+                        y.max(wa.position.y),
+                    ));
                 }
                 if !loaded_settings.show_pill {
                     let _ = pill.hide();

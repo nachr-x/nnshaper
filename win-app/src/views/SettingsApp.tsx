@@ -9,6 +9,7 @@ import {
   UiSettings,
 } from "../types";
 import { resolveLanguage, strings } from "../i18n";
+import appIconUrl from "../assets/app-icon.png";
 
 const NOISE_OPTIONS = [
   { val: 0, label: (l: "en" | "zh-Hans") => strings.noiseOff(l) },
@@ -89,22 +90,18 @@ export const SettingsApp: React.FC = () => {
     <div className="settings-root">
       {/* Header */}
       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-        <div
+        <img
+          src={appIconUrl}
+          alt="nnShaper"
+          draggable={false}
           style={{
             width: 36,
             height: 36,
             borderRadius: 8,
-            background: "var(--surface-high)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
+            flexShrink: 0,
+            display: "block",
           }}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-            <path d="M8 19V5M8 5L4 9M8 5L12 9" stroke="var(--emerald-green)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-            <path d="M16 5V19M16 19L12 15M16 19L20 15" stroke="var(--electric-blue)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </div>
+        />
         <div>
           <div style={{ fontSize: 16, fontWeight: 600 }}>{strings.settingsTitle(lang)}</div>
           <div style={{ fontSize: 11, color: "var(--on-surface-variant)" }}>

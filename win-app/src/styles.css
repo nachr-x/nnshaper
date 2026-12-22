@@ -7,11 +7,11 @@
   --menu-download: #adc6ff;
   --menu-upload: #4edea3;
 
-  --surface-base: rgba(27, 27, 29, 0.94);
-  --surface-container: rgba(31, 31, 33, 0.96);
+  --surface-base: #1b1b1d;
+  --surface-container: #1f1f21;
   --surface-high: #2a2a2c;
   --surface-highest: #353437;
-  --surface-lowest: rgba(14, 14, 16, 0.85);
+  --surface-lowest: #121214;
   --surface-window: #1b1b1d;
 
   --on-surface: #e4e2e4;
@@ -37,11 +37,11 @@
     --menu-download: #005ac2;
     --menu-upload: #006c49;
 
-    --surface-base: rgba(246, 243, 245, 0.96);
-    --surface-container: rgba(255, 255, 255, 0.96);
+    --surface-base: #f6f3f5;
+    --surface-container: #ffffff;
     --surface-high: #eae7ea;
     --surface-highest: #e4e2e4;
-    --surface-lowest: rgba(240, 237, 239, 0.95);
+    --surface-lowest: #efecef;
     --surface-window: #f6f3f5;
 
     --on-surface: #1b1b1d;
@@ -68,11 +68,10 @@ body,
   padding: 0;
   width: 100%;
   height: 100%;
-  background: transparent;
+  background: var(--surface-base);
   font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
   color: var(--on-surface);
   overflow: hidden;
-  -webkit-font-smoothing: antialiased;
 }
 
 .mono {
@@ -97,13 +96,13 @@ body,
 
 /* Popover Shell */
 .popover-root {
-  width: 380px;
-  height: 560px;
+  width: 100%;
+  height: 100%;
   display: flex;
   flex-direction: column;
   background: var(--surface-base);
   border: 1px solid var(--outline-variant);
-  border-radius: 12px;
+  border-radius: 0;
   overflow: hidden;
 }
 
@@ -530,14 +529,14 @@ body,
 
 /* Floating Speed Pill */
 .pill-root {
-  width: 118px;
-  height: 42px;
+  width: 100%;
+  height: 100%;
   display: flex;
   flex-direction: column;
   justify-content: center;
   padding: 3px 9px;
-  border-radius: 10px;
-  background: rgba(24, 24, 27, 0.88);
+  border-radius: 0;
+  background: #18181b;
   border: 1px solid rgba(140, 144, 159, 0.45);
   cursor: grab;
   gap: 1px;
@@ -545,7 +544,7 @@ body,
 }
 @media (prefers-color-scheme: light) {
   .pill-root {
-    background: rgba(250, 249, 251, 0.92);
+    background: #faf9fb;
     border-color: rgba(114, 119, 133, 0.45);
   }
 }

@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State};
 
 use crate::icon_extract;
 use crate::pipe_client::{self, SnapshotPayload};
@@ -140,49 +140,63 @@ pub fn position_popover(
     app: &AppHandle,
     anchor_to_pill: bool,
 ) {
-    let pop_size = pop.outer_size().unwrap_or(tauri::PhysicalSize::new(380, 560));
-    let margin = 10i32;
+    let target_mon = if anchor_to_pill {
+        app.get_webview_window("pill")
+            .and_then(|pill| pill.current_monitor().ok().flatten())
+            .or_else(|| app.primary_monitor().ok().flatten())
+    } else {
+        app.primary_monitor().ok().flatten()
+    };
+
+    // Ensure logical size matches design after RDP / DPI transitions (e.g. 1080p <-> 4K).
+    let _ = pop.set_size(LogicalSize::new(380.0, 560.0));
+
+    let Some(mon) = target_mon else {
+        return;
+    };
+    let scale = mon.scale_factor();
+    let wa = mon.work_area();
+    let wa_left = wa.position.x;
+    let wa_top = wa.position.y;
+    let wa_right = wa_left + wa.size.width as i32;
+    let wa_bottom = wa_top + wa.size.height as i32;
+
+    let margin = (10.0 * scale).round() as i32;
+    let gap = (8.0 * scale).round() as i32;
+    let pop_w = (380.0 * scale).round() as i32;
+    let pop_h = (560.0 * scale).round() as i32;
+
+    let clamp_xy = |x: i32, y: i32| -> (i32, i32) {
+        let max_x = (wa_right - pop_w - margin).max(wa_left);
+        let max_y = (wa_bottom - pop_h - margin).max(wa_top);
+        let cx = x.clamp((wa_left + margin).min(max_x), max_x);
+        let cy = y.clamp((wa_top + margin).min(max_y), max_y);
+        (cx, cy)
+    };
 
     if anchor_to_pill {
         if let Some(pill) = app.get_webview_window("pill") {
             if pill.is_visible().unwrap_or(false) {
                 if let (Ok(ppos), Ok(psize)) = (pill.outer_position(), pill.outer_size()) {
-                    let monitor = pill
-                        .current_monitor()
-                        .ok()
-                        .flatten()
-                        .or_else(|| app.primary_monitor().ok().flatten());
-                    if let Some(mon) = monitor {
-                        let mpos = mon.position();
-                        let msize = mon.size();
-                        let mut x = ppos.x + (psize.width as i32) - (pop_size.width as i32);
-                        let min_x = mpos.x + margin;
-                        let max_x = mpos.x + msize.width as i32 - pop_size.width as i32 - margin;
-                        if max_x >= min_x {
-                            x = x.clamp(min_x, max_x);
-                        }
-                        let above_y = ppos.y - pop_size.height as i32 - 8;
-                        let below_y = ppos.y + psize.height as i32 + 8;
-                        let y = if above_y >= mpos.y + margin {
-                            above_y
-                        } else {
-                            below_y.min(mpos.y + msize.height as i32 - pop_size.height as i32 - 48)
-                        };
-                        let _ = pop.set_position(PhysicalPosition::new(x, y));
-                        return;
-                    }
+                    let x = ppos.x + (psize.width as i32) - pop_w;
+                    let above_y = ppos.y - pop_h - gap;
+                    let below_y = ppos.y + (psize.height as i32) + gap;
+                    let y = if above_y >= wa_top + margin {
+                        above_y
+                    } else {
+                        below_y
+                    };
+                    let (cx, cy) = clamp_xy(x, y);
+                    let _ = pop.set_position(PhysicalPosition::new(cx, cy));
+                    return;
                 }
             }
         }
     }
 
-    if let Ok(Some(mon)) = app.primary_monitor() {
-        let mpos = mon.position();
-        let msize = mon.size();
-        let x = mpos.x + msize.width as i32 - pop_size.width as i32 - 16;
-        let y = mpos.y + msize.height as i32 - pop_size.height as i32 - 58;
-        let _ = pop.set_position(PhysicalPosition::new(x.max(mpos.x), y.max(mpos.y)));
-    }
+    // Tray anchor: sit flush above the taskbar work area with a DPI-scaled margin.
+    let (cx, cy) = clamp_xy(wa_right - pop_w - margin, wa_bottom - pop_h - margin);
+    let _ = pop.set_position(PhysicalPosition::new(cx, cy));
 }
 
 #[tauri::command]

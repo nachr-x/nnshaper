@@ -19,12 +19,12 @@
         "width": 380,
         "height": 560,
         "decorations": false,
-        "transparent": true,
+        "transparent": false,
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "resizable": false,
         "visible": false,
-        "shadow": false
+        "shadow": true
       },
       {
         "label": "pill",
@@ -33,12 +33,12 @@
         "width": 118,
         "height": 42,
         "decorations": false,
-        "transparent": true,
+        "transparent": false,
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "resizable": false,
         "visible": true,
-        "shadow": false
+        "shadow": true
       },
       {
         "label": "settings",
