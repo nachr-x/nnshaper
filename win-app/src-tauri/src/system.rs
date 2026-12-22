@@ -480,3 +480,49 @@ pub fn resolve_exe_paths(paths: &[String]) -> Vec<ResolvedExe> {
         })
         .collect()
 }
+
+#[cfg(target_os = "windows")]
+fn system_prefers_zh() -> bool {
+    extern "system" {
+        fn GetUserDefaultUILanguage() -> u16;
+    }
+    // PRIMARYLANGID(langid) == LANG_CHINESE (0x04)
+    unsafe { (GetUserDefaultUILanguage() & 0x03FF) == 0x0004 }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn system_prefers_zh() -> bool {
+    for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(val) = std::env::var(key) {
+            let lower = val.trim().to_ascii_lowercase();
+            if !lower.is_empty() {
+                return lower.starts_with("zh");
+            }
+        }
+    }
+    false
+}
+
+pub fn is_zh_language(lang_pref: &str) -> bool {
+    let lower = lang_pref.trim().to_ascii_lowercase();
+    if lower == "en" || lower.starts_with("en-") {
+        false
+    } else if lower.starts_with("zh") {
+        true
+    } else {
+        system_prefers_zh()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_zh_language;
+
+    #[test]
+    fn explicit_language_preferences() {
+        assert!(is_zh_language("zh-Hans"));
+        assert!(is_zh_language("zh-CN"));
+        assert!(!is_zh_language("en"));
+        assert!(!is_zh_language("en-US"));
+    }
+}

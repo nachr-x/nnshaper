@@ -6,7 +6,7 @@ mod system;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tauri::menu::{MenuBuilder, MenuItemBuilder};
+use tauri::menu::{MenuBuilder, MenuItem, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, LogicalSize, Manager, PhysicalPosition, WindowEvent};
 
@@ -313,6 +313,118 @@ fn initial_empty_payload() -> SnapshotPayload {
     }
 }
 
+struct TrayMenuHandles {
+    toggle_panel: MenuItem<tauri::Wry>,
+    toggle_pill: MenuItem<tauri::Wry>,
+    open_settings: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
+}
+
+fn tray_labels(
+    is_zh: bool,
+    panel_visible: bool,
+    show_pill: bool,
+) -> (&'static str, &'static str, &'static str, &'static str) {
+    let toggle_panel_label = match (is_zh, panel_visible) {
+        (true, true) => "隐藏主面板",
+        (true, false) => "显示主面板",
+        (false, true) => "Hide Panel",
+        (false, false) => "Show Panel",
+    };
+    let toggle_pill_label = match (is_zh, show_pill) {
+        (true, true) => "隐藏悬浮网速条",
+        (true, false) => "显示悬浮网速条",
+        (false, true) => "Hide Speed Pill",
+        (false, false) => "Show Speed Pill",
+    };
+    let settings_label = if is_zh { "设置..." } else { "Settings..." };
+    let quit_label = if is_zh {
+        "退出 nnShaper"
+    } else {
+        "Quit nnShaper"
+    };
+    (toggle_panel_label, toggle_pill_label, settings_label, quit_label)
+}
+
+fn build_tray_menu(
+    app: &tauri::AppHandle,
+    lang_pref: &str,
+    panel_visible: bool,
+    show_pill: bool,
+) -> tauri::Result<(tauri::menu::Menu<tauri::Wry>, TrayMenuHandles)> {
+    let is_zh = system::is_zh_language(lang_pref);
+    let (toggle_panel_label, toggle_pill_label, settings_label, quit_label) =
+        tray_labels(is_zh, panel_visible, show_pill);
+
+    let item_toggle =
+        MenuItemBuilder::with_id("toggle_panel", toggle_panel_label).build(app)?;
+    let item_pill =
+        MenuItemBuilder::with_id("toggle_pill", toggle_pill_label).build(app)?;
+    let item_settings =
+        MenuItemBuilder::with_id("open_settings", settings_label).build(app)?;
+    let item_quit = MenuItemBuilder::with_id("quit", quit_label).build(app)?;
+
+    let menu = MenuBuilder::new(app)
+        .items(&[&item_toggle, &item_pill, &item_settings])
+        .separator()
+        .item(&item_quit)
+        .build()?;
+
+    let handles = TrayMenuHandles {
+        toggle_panel: item_toggle,
+        toggle_pill: item_pill,
+        open_settings: item_settings,
+        quit: item_quit,
+    };
+
+    Ok((menu, handles))
+}
+
+pub(crate) fn apply_settings_window_title(app: &tauri::AppHandle, lang_pref: &str) {
+    if let Some(win) = app.get_webview_window("settings") {
+        let title = if system::is_zh_language(lang_pref) {
+            "nnShaper 设置"
+        } else {
+            "nnShaper Settings"
+        };
+        let _ = win.set_title(title);
+    }
+}
+
+pub(crate) fn refresh_tray_menu_with_panel(
+    app: &tauri::AppHandle,
+    panel_visible_override: Option<bool>,
+) {
+    let Some(handles) = app.try_state::<TrayMenuHandles>() else {
+        return;
+    };
+    let (lang_pref, show_pill) = {
+        let st = app.state::<AppState>();
+        let guard = st.settings.lock().unwrap();
+        (guard.language.clone(), guard.show_pill)
+    };
+    let panel_visible = panel_visible_override.unwrap_or_else(|| {
+        app.get_webview_window("popover")
+            .and_then(|p| p.is_visible().ok())
+            .unwrap_or(false)
+    });
+    let (toggle_panel_label, toggle_pill_label, settings_label, quit_label) =
+        tray_labels(system::is_zh_language(&lang_pref), panel_visible, show_pill);
+    let _ = handles.toggle_panel.set_text(toggle_panel_label);
+    let _ = handles.toggle_pill.set_text(toggle_pill_label);
+    let _ = handles.open_settings.set_text(settings_label);
+    let _ = handles.quit.set_text(quit_label);
+}
+
+pub(crate) fn refresh_tray_menu(app: &tauri::AppHandle) {
+    refresh_tray_menu_with_panel(app, None);
+}
+
+pub(crate) fn refresh_localized_native_ui(app: &tauri::AppHandle, lang_pref: &str) {
+    refresh_tray_menu(app);
+    apply_settings_window_title(app, lang_pref);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let loaded_settings = system::load_settings();
@@ -388,19 +500,14 @@ pub fn run() {
             install_fullscreen_event_hooks(app.handle().clone(), Arc::clone(&settings_for_hooks));
 
             // Build system tray
-            let item_toggle =
-                MenuItemBuilder::with_id("toggle_panel", "Show / Hide Panel").build(app)?;
-            let item_pill =
-                MenuItemBuilder::with_id("toggle_pill", "Show / Hide Speed Pill").build(app)?;
-            let item_settings =
-                MenuItemBuilder::with_id("open_settings", "Settings...").build(app)?;
-            let item_quit = MenuItemBuilder::with_id("quit", "Quit nnShaper").build(app)?;
-
-            let menu = MenuBuilder::new(app)
-                .items(&[&item_toggle, &item_pill, &item_settings])
-                .separator()
-                .item(&item_quit)
-                .build()?;
+            let (menu, tray_handles) = build_tray_menu(
+                app.handle(),
+                &loaded_settings.language,
+                false,
+                loaded_settings.show_pill,
+            )?;
+            app.manage(tray_handles);
+            apply_settings_window_title(app.handle(), &loaded_settings.language);
 
             let icon = app
                 .default_window_icon()
@@ -424,6 +531,7 @@ pub fn run() {
                         system::save_settings(&updated);
                         *st.settings.lock().unwrap() = updated.clone();
                         sync_pill_visibility(app_handle, &updated);
+                        refresh_tray_menu(app_handle);
                         let _ = app_handle.emit("nnshaper:settings", &updated);
                     }
                     "open_settings" => {
@@ -435,17 +543,24 @@ pub fn run() {
                     "quit" => app_handle.exit(0),
                     _ => {}
                 })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
+                .on_tray_icon_event(|tray, event| match event {
+                    TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
                         ..
-                    } = event
-                    {
+                    } => {
                         let app_handle = tray.app_handle();
                         let st = app_handle.state::<AppState>();
                         toggle_popover_window(app_handle, &st, false);
                     }
+                    TrayIconEvent::Click {
+                        button: MouseButton::Right,
+                        button_state: MouseButtonState::Down,
+                        ..
+                    } => {
+                        refresh_tray_menu(tray.app_handle());
+                    }
+                    _ => {}
                 })
                 .build(app)?;
 
@@ -496,6 +611,7 @@ pub fn run() {
                 if let Some(pill) = app_handle.get_webview_window("pill") {
                     hide_pill_window(&pill);
                 }
+                refresh_tray_menu(app_handle);
                 let _ = app_handle.emit("nnshaper:settings", &updated);
             }
             _ => {}
@@ -510,6 +626,7 @@ pub fn run() {
                     .unwrap_or(false);
                 if !pinned && !just_opened {
                     let _ = window.hide();
+                    refresh_tray_menu_with_panel(window.app_handle(), Some(false));
                 }
             }
             ("settings", WindowEvent::CloseRequested { api, .. }) => {
@@ -519,6 +636,7 @@ pub fn run() {
             ("popover", WindowEvent::CloseRequested { api, .. }) => {
                 api.prevent_close();
                 let _ = window.hide();
+                refresh_tray_menu_with_panel(window.app_handle(), Some(false));
             }
             ("pill", WindowEvent::Moved(pos)) => {
                 if let Ok(mut s) = settings_for_move.lock() {
@@ -552,4 +670,29 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running nnShaper");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tray_labels;
+
+    #[test]
+    fn tray_labels_reflect_language_and_visibility() {
+        assert_eq!(
+            tray_labels(true, false, false),
+            ("显示主面板", "显示悬浮网速条", "设置...", "退出 nnShaper")
+        );
+        assert_eq!(
+            tray_labels(true, true, true),
+            ("隐藏主面板", "隐藏悬浮网速条", "设置...", "退出 nnShaper")
+        );
+        assert_eq!(
+            tray_labels(false, false, false),
+            ("Show Panel", "Show Speed Pill", "Settings...", "Quit nnShaper")
+        );
+        assert_eq!(
+            tray_labels(false, true, true),
+            ("Hide Panel", "Hide Speed Pill", "Settings...", "Quit nnShaper")
+        );
+    }
 }

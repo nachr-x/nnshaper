@@ -81,6 +81,7 @@ pub fn update_settings(
     if current.launch_at_login != settings.launch_at_login {
         system::set_launch_at_login(settings.launch_at_login)?;
     }
+    let language_changed = current.language != settings.language;
     let show_pill_changed = current.show_pill != settings.show_pill;
     let hide_fullscreen_changed =
         current.hide_pill_in_fullscreen != settings.hide_pill_in_fullscreen;
@@ -91,6 +92,11 @@ pub fn update_settings(
     *current = updated.clone();
     drop(current);
 
+    if language_changed {
+        crate::refresh_localized_native_ui(&app, &updated.language);
+    } else if show_pill_changed {
+        crate::refresh_tray_menu(&app);
+    }
     if show_pill_changed || hide_fullscreen_changed {
         crate::sync_pill_visibility(&app, &updated);
     }
@@ -124,6 +130,7 @@ pub fn toggle_popover_window(app: &AppHandle, state: &AppState, anchor_to_pill: 
     };
     if pop.is_visible().unwrap_or(false) {
         let _ = pop.hide();
+        crate::refresh_tray_menu_with_panel(app, Some(false));
         return;
     }
 
@@ -131,6 +138,7 @@ pub fn toggle_popover_window(app: &AppHandle, state: &AppState, anchor_to_pill: 
     *state.last_popover_open.lock().unwrap() = Some(Instant::now());
     let _ = pop.show();
     let _ = pop.set_focus();
+    crate::refresh_tray_menu_with_panel(app, Some(true));
 }
 
 pub fn position_popover(
@@ -229,6 +237,7 @@ pub fn hide_pill(app: AppHandle, state: State<'_, AppState>) {
     if let Some(pill) = app.get_webview_window("pill") {
         crate::hide_pill_window(&pill);
     }
+    crate::refresh_tray_menu(&app);
     let _ = app.emit("nnshaper:settings", &updated);
 }
 
@@ -238,7 +247,16 @@ pub fn show_pill_context_menu(app: AppHandle, lang: String) -> Result<(), String
         return Ok(());
     };
     let is_zh = lang == "zh-Hans";
-    let panel_label = if is_zh { "显示主面板" } else { "Show Panel" };
+    let panel_visible = app
+        .get_webview_window("popover")
+        .and_then(|pop| pop.is_visible().ok())
+        .unwrap_or(false);
+    let panel_label = match (is_zh, panel_visible) {
+        (true, true) => "隐藏主面板",
+        (true, false) => "显示主面板",
+        (false, true) => "Hide Panel",
+        (false, false) => "Show Panel",
+    };
     let settings_label = if is_zh { "打开设置..." } else { "Settings..." };
     let hide_label = if is_zh {
         "隐藏悬浮网速条"
