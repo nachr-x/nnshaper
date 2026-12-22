@@ -11,18 +11,6 @@ struct PopoverView: View {
         store.isDaemonConnected && store.snapshot.shaperAvailable
     }
 
-    @MainActor
-    private static let bundledAppIcon: NSImage? = {
-        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
-           let image = NSImage(contentsOf: url) {
-            return image
-        }
-        if Bundle.main.bundleURL.pathExtension == "app" {
-            return NSApp.applicationIconImage
-        }
-        return nil
-    }()
-
     var body: some View {
         VStack(spacing: 0) {
             // 1. Header Bar
@@ -57,7 +45,7 @@ struct PopoverView: View {
     private var headerBar: some View {
         HStack(spacing: 8) {
             // App Icon (fallback to DualArrowMark when running outside .app bundle)
-            if let appIcon = Self.bundledAppIcon {
+            if let appIcon = Theme.bundledAppIcon {
                 Image(nsImage: appIcon)
                     .resizable()
                     .interpolation(.high)
@@ -277,11 +265,18 @@ struct PopoverView: View {
                     .stroke(Theme.outlineVariant.opacity(0.55), lineWidth: 1)
             )
 
-            Button(action: onAddApp) {
+            Button {
+                if canAddRule {
+                    onAddApp()
+                } else {
+                    store.daemonActionMessage = .requiresDaemon
+                    onOpenSettings()
+                }
+            } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(Theme.onSurfaceVariant)
-                    .opacity(canAddRule ? 1.0 : 0.45)
+                    .opacity(canAddRule ? 1.0 : 0.6)
                     .frame(width: 26, height: 26)
                     .background(Theme.surfaceLowest)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -292,7 +287,6 @@ struct PopoverView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(!canAddRule)
             .help(canAddRule ? L10n.helpAddAppRule(store.lang) : L10n.helpInstallDaemonToAdd(store.lang))
             .layoutPriority(1)
         }
@@ -309,8 +303,15 @@ struct PopoverView: View {
                     Text(emptyMessage)
                         .font(.system(size: 12))
                         .foregroundColor(Theme.onSurfaceVariant)
-                    if store.selectedFilter != .active && store.searchText.isEmpty && canAddRule {
-                        Button(action: onAddApp) {
+                    if store.selectedFilter != .active && store.searchText.isEmpty {
+                        Button {
+                            if canAddRule {
+                                onAddApp()
+                            } else {
+                                store.daemonActionMessage = .requiresDaemon
+                                onOpenSettings()
+                            }
+                        } label: {
                             Label(L10n.addAppButton(store.lang), systemImage: "plus")
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundColor(Theme.electricBlue)
@@ -359,27 +360,6 @@ struct PopoverView: View {
                                 )
                                 .id(app.appId)
                             }
-                            if store.selectedFilter != .active && store.searchText.isEmpty && canAddRule {
-                                Button(action: onAddApp) {
-                                    Label(L10n.addAppButton(store.lang), systemImage: "plus")
-                                        .font(.system(size: 11.5, weight: .medium))
-                                        .foregroundColor(Theme.electricBlue)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 8)
-                                        .background(Theme.electricBlue.opacity(0.06))
-                                        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
-                                                .stroke(
-                                                    Theme.electricBlue.opacity(0.35),
-                                                    style: StrokeStyle(lineWidth: 1, dash: [4, 3])
-                                                )
-                                        )
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .padding(.top, 2)
-                            }
                         }
                         .padding(.horizontal, 12)
                         .padding(.bottom, 10)
@@ -423,21 +403,27 @@ struct PopoverView: View {
 
             Spacer()
 
-            Button {
-                store.resetAllRules()
-            } label: {
-                Text(L10n.resetAllRules(store.lang))
-                    .font(.system(size: 11, weight: .medium))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .foregroundColor(Theme.onSurfaceVariant)
-                    .opacity(store.isDaemonConnected && store.hasAnyRules ? 1.0 : 0.45)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
+            if canAddRule && store.hasAnyRules {
+                Button {
+                    store.resetAllRules()
+                } label: {
+                    Text(L10n.resetAllRules(store.lang))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundColor(Theme.coralRed)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Theme.surfaceContainerHigh)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(Theme.outlineVariant.opacity(0.65), lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(L10n.helpResetAllRules(store.lang))
             }
-            .buttonStyle(.plain)
-            .disabled(!store.isDaemonConnected || !store.hasAnyRules)
-            .help(L10n.helpResetAllRules(store.lang))
 
             Button(action: onQuit) {
                 Image(systemName: "power")

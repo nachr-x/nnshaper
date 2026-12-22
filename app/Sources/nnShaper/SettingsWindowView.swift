@@ -8,13 +8,23 @@ struct SettingsWindowView: View {
         VStack(alignment: .leading, spacing: 16) {
             // Title Header
             HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Theme.surfaceContainerHigh)
-                    DualArrowMark(upColor: Theme.emeraldGreen, downColor: Theme.electricBlue, showDivider: true)
-                        .frame(width: 18, height: 18)
+                if let appIcon = Theme.bundledAppIcon {
+                    Image(nsImage: appIcon)
+                        .resizable()
+                        .interpolation(.high)
+                        .antialiased(true)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 36, height: 36)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                } else {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Theme.surfaceContainerHigh)
+                        DualArrowMark(upColor: Theme.emeraldGreen, downColor: Theme.electricBlue, showDivider: true)
+                            .frame(width: 18, height: 18)
+                    }
+                    .frame(width: 36, height: 36)
                 }
-                .frame(width: 34, height: 34)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L10n.settingsWindowTitle(lang))

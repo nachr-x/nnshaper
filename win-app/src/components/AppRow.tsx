@@ -48,7 +48,9 @@ export const AppRow: React.FC<AppRowProps> = ({
   });
   const [editingDir, setEditingDir] = useState<LimitDirection | null>(null);
   const [customText, setCustomText] = useState("");
-  const [customError, setCustomError] = useState(false);
+  const [customError, setCustomError] = useState<
+    null | { kind: "invalid" } | { kind: "exceedsMax"; maxLabel: string }
+  >(null);
 
   useEffect(() => {
     const path = app.bundle_path || app.app_id;
@@ -112,17 +114,31 @@ export const AppRow: React.FC<AppRowProps> = ({
     };
 
     const submitCustom = () => {
-      const parsed = parseCustomRateInput(customText, speedUnit);
-      if (parsed === undefined) {
-        setCustomError(true);
+      const res = parseCustomRateInput(customText, speedUnit);
+      if (res.kind === "invalid") {
+        setCustomError({ kind: "invalid" });
         return;
       }
-      setCustomError(false);
+      if (res.kind === "exceedsMax") {
+        setCustomError({ kind: "exceedsMax", maxLabel: res.maxLabel });
+        return;
+      }
+      setCustomError(null);
       setEditingDir(null);
       sliderDirtyRef.current[dir] = false;
       setDraftVal(null);
-      void commit(parsed);
+      void commit(res.kind === "valid" ? res.bps : null);
     };
+
+    const inputBorderColor =
+      customError?.kind === "invalid"
+        ? "var(--coral-red)"
+        : customError?.kind === "exceedsMax"
+        ? "var(--amber-throttle)"
+        : "var(--electric-blue)";
+
+    const chipClass =
+      displayBps != null ? "throttled" : isDl ? "unlimited-dl" : "unlimited-ul";
 
     return (
       <div>
@@ -138,17 +154,20 @@ export const AppRow: React.FC<AppRowProps> = ({
                   style={{
                     width: 84,
                     height: 22,
-                    borderColor: customError ? "var(--coral-red)" : "var(--electric-blue)",
+                    borderColor: inputBorderColor,
                   }}
                   autoFocus
                   value={customText}
                   onChange={(e) => {
                     setCustomText(e.target.value);
-                    setCustomError(false);
+                    setCustomError(null);
                   }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") submitCustom();
-                    if (e.key === "Escape") setEditingDir(null);
+                    if (e.key === "Escape") {
+                      setCustomError(null);
+                      setEditingDir(null);
+                    }
                   }}
                   placeholder={speedUnit === "MB/s" ? "e.g. 2MB" : "e.g. 10Mbps"}
                 />
@@ -158,10 +177,10 @@ export const AppRow: React.FC<AppRowProps> = ({
               </div>
             ) : (
               <button
-                className="rate-chip-btn mono"
+                className={`rate-chip-btn mono ${chipClass}`}
                 onClick={() => {
                   setEditingDir(dir);
-                  setCustomError(false);
+                  setCustomError(null);
                   setCustomText(
                     displayBps != null ? formatLimitBadgeRate(displayBps, speedUnit) : ""
                   );
@@ -174,6 +193,12 @@ export const AppRow: React.FC<AppRowProps> = ({
             )}
           </div>
         </div>
+        {isEditing && customError?.kind === "exceedsMax" && (
+          <div className="limit-warning">
+            <span>⚠</span>
+            <span>{strings.maxLimitWarning(customError.maxLabel, lang)}</span>
+          </div>
+        )}
         <input
           type="range"
           min={0}
@@ -248,8 +273,6 @@ export const AppRow: React.FC<AppRowProps> = ({
           <div className="app-speed mono">
             {isStagedPreset
               ? strings.presetHint(lang)
-              : isBlocked
-              ? formatRate(0, speedUnit)
               : `↓ ${formatRate(app.rx_bps, speedUnit)} · ↑ ${formatRate(app.tx_bps, speedUnit)}`}
           </div>
         </div>

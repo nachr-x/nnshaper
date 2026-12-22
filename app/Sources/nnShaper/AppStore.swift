@@ -361,53 +361,41 @@ final class AppStore: ObservableObject {
             return
         }
 
-        if resolvedApps.count == 1, let existing = existingById[resolvedApps[0].appId] {
-            if selectedFilter == .limited && !existing.isLimited {
-                if !stagedApps.contains(where: { $0.appId == existing.appId }) {
-                    stagedApps.insert(existing, at: 0)
-                }
-                expandedAppId = existing.appId
-                requestScrollFocus(to: existing.appId)
-                return
-            }
+        if resolvedApps.count == 1, let existing = existingById[resolvedApps[0].appId], existing.rule != nil {
             stagedApps.removeAll()
-            if existing.isBlocked {
-                selectedFilter = .blocked
-            } else if existing.isLimited {
-                selectedFilter = .limited
-            } else {
-                selectedFilter = .active
-                promoteToTopOfVisibleActive(existing.appId)
-            }
+            selectedFilter = existing.isBlocked ? .blocked : .limited
             expandedAppId = existing.appId
             requestScrollFocus(to: existing.appId)
             return
         }
 
+        // Switch to Limited tab first because selectedFilter.didSet clears stagedApps.
+        selectedFilter = .limited
+
         var newlyStaged: [AppTrafficEntry] = []
         for resolved in resolvedApps {
             let existing = existingById[resolved.appId]
-            if selectedFilter == .limited && existing?.isLimited == true {
+            if existing?.isLimited == true || existing?.isBlocked == true {
                 continue
             }
-            if selectedFilter == .active, let existing {
-                promoteToTopOfVisibleActive(existing.appId)
-                continue
+            if let existing {
+                newlyStaged.append(existing)
+            } else {
+                let entry = AppTrafficEntry(
+                    appId: resolved.appId,
+                    name: resolved.name,
+                    bundlePath: resolved.bundlePath,
+                    rxBps: 0,
+                    txBps: 0,
+                    sessionRxBytes: 0,
+                    sessionTxBytes: 0,
+                    pids: [],
+                    activePortsCount: 0,
+                    rule: nil,
+                    lastActiveUnixMs: nil
+                )
+                newlyStaged.append(entry)
             }
-            let entry = AppTrafficEntry(
-                appId: resolved.appId,
-                name: resolved.name,
-                bundlePath: resolved.bundlePath,
-                rxBps: 0,
-                txBps: 0,
-                sessionRxBytes: 0,
-                sessionTxBytes: 0,
-                pids: [],
-                activePortsCount: 0,
-                rule: nil,
-                lastActiveUnixMs: nil
-            )
-            newlyStaged.append(entry)
         }
 
         if !newlyStaged.isEmpty {
@@ -511,8 +499,15 @@ final class AppStore: ObservableObject {
         }
     }
 
+    private func isActiveTabCandidate(_ app: AppTrafficEntry) -> Bool {
+        app.rxBps > 0
+            || app.txBps > 0
+            || (app.sessionRxBytes &+ app.sessionTxBytes) > 0
+            || app.appId == expandedAppId
+    }
+
     private func computeVisibleActiveIds(from ordered: [AppTrafficEntry]) -> [String] {
-        ordered.filter { !$0.isBlocked }.map(\.appId)
+        ordered.filter(isActiveTabCandidate).map(\.appId)
     }
 
     private func refreshAppOrder(force: Bool) {
@@ -530,7 +525,7 @@ final class AppStore: ObservableObject {
             && !isSortGraceFrozen
             && Date().timeIntervalSince(lastReorderTime) >= 2.0
 
-        let needsInitialVisible = visibleActiveAppIds.isEmpty && snapshot.apps.contains(where: { !$0.isBlocked })
+        let needsInitialVisible = visibleActiveAppIds.isEmpty && snapshot.apps.contains(where: isActiveTabCandidate)
 
         if force || orderedAppIds.isEmpty || needsInitialVisible || passiveDue {
             let sorted = sortAppsByMetrics(snapshot.apps)
@@ -566,18 +561,18 @@ final class AppStore: ObservableObject {
         }
 
         // Freeze visible active order while user interacts so rows never jump out from under the cursor,
-        // while still appending any newly appeared unblocked apps at the bottom.
+        // while still appending any newly appeared active apps at the bottom.
         var mergedVisible: [String] = []
         mergedVisible.reserveCapacity(merged.count)
         var visibleSeen = Set<String>()
         for id in visibleActiveAppIds {
-            if let app = byId[id], !app.isBlocked {
+            if let app = byId[id], isActiveTabCandidate(app) {
                 mergedVisible.append(id)
                 visibleSeen.insert(id)
             }
         }
         for id in merged where !visibleSeen.contains(id) {
-            if let app = byId[id], !app.isBlocked {
+            if let app = byId[id], isActiveTabCandidate(app) {
                 mergedVisible.append(id)
                 visibleSeen.insert(id)
             }

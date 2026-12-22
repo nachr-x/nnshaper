@@ -166,15 +166,29 @@ export function presetOptions(unit: SpeedUnit): { label: string; bps: number | n
   ];
 }
 
-export function parseCustomRateInput(text: string, unit: SpeedUnit): number | null | undefined {
+export type CustomRateParseResult =
+  | { kind: "unlimited" }
+  | { kind: "valid"; bps: number }
+  | { kind: "invalid" }
+  | { kind: "exceedsMax"; maxLabel: string };
+
+export function parseCustomRateInput(text: string, unit: SpeedUnit): CustomRateParseResult {
   const cleaned = text.trim().toLowerCase();
-  if (!cleaned || cleaned === "0" || cleaned === "none" || cleaned === "unlimited" || cleaned === "off" || cleaned === "无限制") {
-    return null;
+  if (
+    !cleaned ||
+    cleaned === "0" ||
+    cleaned === "none" ||
+    cleaned === "unlimited" ||
+    cleaned === "off" ||
+    cleaned === "无限制" ||
+    cleaned === "不限速"
+  ) {
+    return { kind: "unlimited" };
   }
   const m = cleaned.match(/^(\d+(?:\.\d+)?)\s*([a-z/]*)$/);
-  if (!m) return undefined;
+  if (!m) return { kind: "invalid" };
   const num = parseFloat(m[1]);
-  if (!Number.isFinite(num) || num <= 0) return undefined;
+  if (!Number.isFinite(num) || num <= 0) return { kind: "invalid" };
   const suffix = m[2];
   let bps: number;
   if (suffix === "" || suffix === (unit === "MB/s" ? "mb/s" : "mbps")) {
@@ -194,7 +208,14 @@ export function parseCustomRateInput(text: string, unit: SpeedUnit): number | nu
   } else if (suffix === "b/s" || suffix === "b") {
     bps = num;
   } else {
-    return undefined;
+    return { kind: "invalid" };
   }
-  return Math.round(Math.max(1024, Math.min(262_500_000, bps)));
+  if (!Number.isFinite(bps)) return { kind: "invalid" };
+  const maxBps = unit === "MB/s" ? 250 * 1024 * 1024 : 250_000_000;
+  const maxLabel = unit === "MB/s" ? "250 MB/s" : "2000 Mbps";
+  const rounded = Math.round(bps);
+  if (rounded > maxBps) {
+    return { kind: "exceedsMax", maxLabel };
+  }
+  return { kind: "valid", bps: Math.max(1024, rounded) };
 }

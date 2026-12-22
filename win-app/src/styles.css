@@ -464,6 +464,27 @@ body,
   border-radius: 5px;
   cursor: pointer;
 }
+.rate-chip-btn.unlimited-dl {
+  color: var(--electric-blue);
+}
+.rate-chip-btn.unlimited-ul {
+  color: var(--emerald-green);
+}
+.rate-chip-btn.throttled {
+  background: var(--throttled-bg);
+  color: var(--throttled-fg);
+  border-color: rgba(245, 158, 11, 0.38);
+}
+
+.limit-warning {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--amber-throttle);
+  margin: 2px 0 4px;
+}
 
 .rate-range {
   width: 100%;

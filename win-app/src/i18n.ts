@@ -37,9 +37,11 @@ export const strings = {
   downloadLimit: (l: ResolvedLanguage) => t("Download Limit", "下载限速", l),
   uploadLimit: (l: ResolvedLanguage) => t("Upload Limit", "上传限速", l),
   unlimited: (l: ResolvedLanguage) => t("Unlimited", "无限制", l),
+  maxLimitWarning: (maxLabel: string, l: ResolvedLanguage) =>
+    t(`Max limit: ${maxLabel}`, `速率上限：最大 ${maxLabel}`, l),
   blockNetwork: (l: ResolvedLanguage) => t("Block Network", "禁止联网", l),
   blockNetworkDesc: (l: ResolvedLanguage) =>
-    t("Zero-first-packet WFP block", "WFP 零首包阻断", l),
+    t("Block all network traffic", "阻断该应用的全部网络流量", l),
   cancel: (l: ResolvedLanguage) => t("Cancel", "取消", l),
   clearRule: (l: ResolvedLanguage) => t("Clear Rule", "清除规则", l),
   emptyActive: (l: ResolvedLanguage) =>

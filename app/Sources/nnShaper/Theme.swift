@@ -57,6 +57,18 @@ enum Theme {
     static let panelWidth: CGFloat = 380
     static let radiusCard: CGFloat = 10
     static let radiusSm: CGFloat = 6
+
+    @MainActor
+    static let bundledAppIcon: NSImage? = {
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let image = NSImage(contentsOf: url) {
+            return image
+        }
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            return NSApp.applicationIconImage
+        }
+        return nil
+    }()
 }
 
 struct VisualEffectBackground: NSViewRepresentable {

@@ -265,7 +265,7 @@ enum L10n {
     }
 
     static func unlimited(_ lang: ResolvedLanguage) -> String {
-        t("Unlimited (∞)", "不限速 (∞)", lang)
+        t("Unlimited", "无限制", lang)
     }
 
     static func helpCustomLimit(isDownload: Bool, _ lang: ResolvedLanguage) -> String {
@@ -277,27 +277,23 @@ enum L10n {
     }
 
     static func dummynetMaxLimit(_ maxLabel: String, _ lang: ResolvedLanguage) -> String {
-        t("macOS dummynet limit: max \(maxLabel)", "macOS dummynet 上限：最大 \(maxLabel)", lang)
+        t("Max limit: \(maxLabel)", "速率上限：最大 \(maxLabel)", lang)
     }
 
     static func clearRule(_ lang: ResolvedLanguage) -> String {
         t("Clear Rule", "清除规则", lang)
     }
 
-    static func dropAllPackets(_ name: String, _ lang: ResolvedLanguage) -> String {
-        t("Drop all packets for \(name)", "拦截 \(name) 的全部网络流量", lang)
+    static func blockNetwork(_ lang: ResolvedLanguage) -> String {
+        t("Block Network", "禁止联网", lang)
+    }
+
+    static func blockNetworkDesc(_ lang: ResolvedLanguage) -> String {
+        t("Block all network traffic", "阻断该应用的全部网络流量", lang)
     }
 
     static func requiresDaemonInSettings(_ lang: ResolvedLanguage) -> String {
         t("Requires nnshaperd in Settings", "请先在设置中安装 nnshaperd", lang)
-    }
-
-    static func unblockButton(_ lang: ResolvedLanguage) -> String {
-        t("Unblock", "解除禁止", lang)
-    }
-
-    static func blockNetworkButton(_ lang: ResolvedLanguage) -> String {
-        t("Block Network", "禁止联网", lang)
     }
 
     // MARK: - Settings

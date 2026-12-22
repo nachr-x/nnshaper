@@ -142,11 +142,6 @@ struct AppRowView: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(Theme.onSurfaceVariant)
                         .lineLimit(1)
-                } else if app.isBlocked {
-                    Text(SpeedFormatter.formatRate(0, unit: speedUnit))
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundColor(Theme.onSurfaceVariant)
                 } else {
                     let appRx = store.displayRxBps(for: app)
                     let appTx = store.displayTxBps(for: app)
@@ -374,32 +369,30 @@ struct AppRowView: View {
     }
 
     private var blockActionSection: some View {
-        HStack {
-            Text(shaperAvailable ? L10n.dropAllPackets(app.name, store.lang) : L10n.requiresDaemonInSettings(store.lang))
-                .font(.system(size: 11.5))
-                .foregroundColor(Theme.onSurfaceVariant)
-                .lineLimit(1)
-            Spacer()
-            Button {
-                onApplyRule(app.rule?.downloadLimitBps, app.rule?.uploadLimitBps, !app.isBlocked)
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: app.isBlocked ? "checkmark.shield" : "nosign")
-                        .font(.system(size: 11, weight: .semibold))
-                    Text(app.isBlocked ? L10n.unblockButton(store.lang) : L10n.blockNetworkButton(store.lang))
-                        .font(.system(size: 11, weight: .medium))
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(app.isBlocked ? Theme.surfaceContainerHighest : Theme.blockedContainer.opacity(0.85))
-                .foregroundColor(app.isBlocked ? Theme.onSurface : Theme.onBlockedContainer)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(app.isBlocked ? Theme.outlineVariant : Theme.coralRed.opacity(0.35), lineWidth: 1)
-                )
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.blockNetwork(store.lang))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(Theme.onSurface)
+                Text(shaperAvailable ? L10n.blockNetworkDesc(store.lang) : L10n.requiresDaemonInSettings(store.lang))
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.onSurfaceVariant)
+                    .lineLimit(1)
             }
-            .buttonStyle(.plain)
+            Spacer()
+            Toggle(
+                "",
+                isOn: Binding(
+                    get: { app.isBlocked },
+                    set: { blocked in
+                        onApplyRule(app.rule?.downloadLimitBps, app.rule?.uploadLimitBps, blocked)
+                    }
+                )
+            )
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .labelsHidden()
+            .tint(Theme.coralRed)
         }
     }
 

@@ -135,26 +135,58 @@ export const PopoverApp: React.FC = () => {
     const paths = Array.isArray(selected) ? selected : [selected];
     const resolved = await invoke<ResolvedExe[]>("resolve_exe_paths", { paths });
     if (resolved.length === 0) return;
+    setQuery("");
 
-    const existingRuled = new Set(
-      snapshot.apps.filter((a) => a.rule != null).map((a) => a.app_id.toLowerCase())
+    const existingById = new Map(
+      snapshot.apps.map((a) => [a.app_id.toLowerCase(), a])
     );
+
+    if (tab === "blocked") {
+      setStagedApps([]);
+      for (const item of resolved) {
+        const existingRule = existingById.get(item.app_id.toLowerCase())?.rule ?? null;
+        await invoke("set_rule", {
+          appId: item.app_id,
+          downloadLimitBps: existingRule?.download_limit_bps ?? null,
+          uploadLimitBps: existingRule?.upload_limit_bps ?? null,
+          blocked: true,
+        });
+      }
+      setExpandedId(resolved.length === 1 ? resolved[0].app_id : null);
+      return;
+    }
+
+    if (resolved.length === 1) {
+      const existing = existingById.get(resolved[0].app_id.toLowerCase());
+      if (existing?.rule != null) {
+        setStagedApps([]);
+        setTab(existing.rule.blocked ? "blocked" : "limited");
+        setExpandedId(existing.app_id);
+        return;
+      }
+    }
+
     const additions: AppTrafficEntry[] = [];
     for (const item of resolved) {
-      if (existingRuled.has(item.app_id.toLowerCase())) continue;
-      additions.push({
-        app_id: item.app_id,
-        name: item.name,
-        bundle_path: item.bundle_path,
-        rx_bps: 0,
-        tx_bps: 0,
-        session_rx_bytes: 0,
-        session_tx_bytes: 0,
-        pids: [],
-        active_ports_count: 0,
-        rule: null,
-        last_active_unix_ms: 0,
-      });
+      const existing = existingById.get(item.app_id.toLowerCase());
+      if (existing?.rule != null) continue;
+      if (existing) {
+        additions.push(existing);
+      } else {
+        additions.push({
+          app_id: item.app_id,
+          name: item.name,
+          bundle_path: item.bundle_path,
+          rx_bps: 0,
+          tx_bps: 0,
+          session_rx_bytes: 0,
+          session_tx_bytes: 0,
+          pids: [],
+          active_ports_count: 0,
+          rule: null,
+          last_active_unix_ms: 0,
+        });
+      }
     }
     if (additions.length > 0) {
       setStagedApps((prev) => {
