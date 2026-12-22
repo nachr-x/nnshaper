@@ -1,6 +1,7 @@
 use std::env;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -26,6 +27,8 @@ const SERVICE_NAME: &str = "nnshaperd";
 const SERVICE_DISPLAY_NAME: &str = "nnShaper Network Shaper Daemon";
 const SERVICE_DESCRIPTION: &str =
     "Privileged background service for nnShaper per-app bandwidth monitoring, throttling, and blocking.";
+const SERVICE_BIN_DIR: &str = r"C:\ProgramData\nnShaper\bin";
+const SERVICE_FILES: &[&str] = &["nnshaperd.exe", "WinDivert.dll", "WinDivert64.sys"];
 const ERROR_FAILED_SERVICE_CONTROLLER_CONNECT: i32 = 1063;
 
 static CONSOLE_RUNNING: AtomicBool = AtomicBool::new(true);
@@ -208,8 +211,39 @@ fn windows_service_main(_arguments: Vec<OsString>) {
     });
 }
 
+fn is_same_dir_ci(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy()
+        .trim_end_matches(['\\', '/'])
+        .eq_ignore_ascii_case(b.to_string_lossy().trim_end_matches(['\\', '/']))
+}
+
+fn wait_for_service_stopped(service: &windows_service::service::Service) {
+    if let Ok(st) = service.query_status() {
+        if st.current_state == ServiceState::Stopped {
+            return;
+        }
+        if st.current_state != ServiceState::StopPending {
+            let _ = service.stop();
+        }
+    }
+    for _ in 0..40 {
+        match service.query_status() {
+            Ok(st) if st.current_state == ServiceState::Stopped => break,
+            _ => std::thread::sleep(Duration::from_millis(150)),
+        }
+    }
+    // Brief grace period so WinDivert64.sys / DLL handles are fully released.
+    std::thread::sleep(Duration::from_millis(200));
+}
+
 fn install_service(cfg: &DaemonConfig) -> Result<(), String> {
     let exe_path = env::current_exe().map_err(|e| format!("current_exe failed: {e}"))?;
+    let src_dir = exe_path
+        .parent()
+        .ok_or_else(|| "current_exe has no parent directory".to_string())?;
+    let bin_dir = PathBuf::from(SERVICE_BIN_DIR);
+    let target_exe = bin_dir.join("nnshaperd.exe");
+
     let mut launch_args = vec![OsString::from("--service")];
     if cfg.pipe_name != DEFAULT_PIPE_NAME {
         launch_args.push(OsString::from("--pipe"));
@@ -225,9 +259,38 @@ fn install_service(cfg: &DaemonConfig) -> Result<(), String> {
         launch_args.push(OsString::from("--no-shaper"));
     }
 
-    let manager =
-        ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE)
-            .map_err(|e| format!("open SCM failed: {e}"))?;
+    let manager = ServiceManager::local_computer(
+        None::<&str>,
+        ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE,
+    )
+    .map_err(|e| format!("open SCM failed: {e}"))?;
+
+    // If an older service instance is running, stop it first so binaries can be replaced cleanly.
+    let existing = manager
+        .open_service(
+            SERVICE_NAME,
+            ServiceAccess::CHANGE_CONFIG
+                | ServiceAccess::START
+                | ServiceAccess::QUERY_STATUS
+                | ServiceAccess::STOP,
+        )
+        .ok();
+    if let Some(ref svc) = existing {
+        wait_for_service_stopped(svc);
+    }
+
+    // Stage daemon + WinDivert into C:\ProgramData\nnShaper\bin so user app upgrades never hit file locks.
+    if !is_same_dir_ci(src_dir, &bin_dir) {
+        fs::create_dir_all(&bin_dir)
+            .map_err(|e| format!("create_dir_all({}) failed: {e}", bin_dir.display()))?;
+        for name in SERVICE_FILES {
+            let src = src_dir.join(name);
+            let dst = bin_dir.join(name);
+            fs::copy(&src, &dst).map_err(|e| {
+                format!("copy {} -> {} failed: {e}", src.display(), dst.display())
+            })?;
+        }
+    }
 
     let info = ServiceInfo {
         name: OsString::from(SERVICE_NAME),
@@ -235,25 +298,24 @@ fn install_service(cfg: &DaemonConfig) -> Result<(), String> {
         service_type: ServiceType::OWN_PROCESS,
         start_type: ServiceStartType::AutoStart,
         error_control: ServiceErrorControl::Normal,
-        executable_path: exe_path,
+        executable_path: target_exe,
         launch_arguments: launch_args,
         dependencies: vec![],
         account_name: None, // LocalSystem
         account_password: None,
     };
 
-    let service = match manager.open_service(
-        SERVICE_NAME,
-        ServiceAccess::CHANGE_CONFIG | ServiceAccess::START | ServiceAccess::QUERY_STATUS | ServiceAccess::STOP,
-    ) {
-        Ok(existing) => {
-            existing
-                .change_config(&info)
+    let service = match existing {
+        Some(svc) => {
+            svc.change_config(&info)
                 .map_err(|e| format!("change_config failed: {e}"))?;
-            existing
+            svc
         }
-        Err(_) => manager
-            .create_service(&info, ServiceAccess::CHANGE_CONFIG | ServiceAccess::START | ServiceAccess::QUERY_STATUS)
+        None => manager
+            .create_service(
+                &info,
+                ServiceAccess::CHANGE_CONFIG | ServiceAccess::START | ServiceAccess::QUERY_STATUS,
+            )
             .map_err(|e| format!("create_service failed: {e}"))?,
     };
     let _ = service.set_description(SERVICE_DESCRIPTION);
@@ -266,7 +328,10 @@ fn install_service(cfg: &DaemonConfig) -> Result<(), String> {
             .start(&[] as &[&str])
             .map_err(|e| format!("service start failed: {e}"))?;
     }
-    println!("Service '{SERVICE_NAME}' installed and started.");
+    println!(
+        "Service '{SERVICE_NAME}' installed to {} and started.",
+        bin_dir.display()
+    );
     Ok(())
 }
 
@@ -281,21 +346,28 @@ fn uninstall_service() -> Result<(), String> {
         Err(e) => return Err(format!("open_service('{SERVICE_NAME}') failed: {e}")),
     };
 
-    if let Ok(st) = service.query_status() {
-        if st.current_state != ServiceState::Stopped && st.current_state != ServiceState::StopPending
-        {
-            let _ = service.stop();
-        }
-    }
-    for _ in 0..40 {
-        match service.query_status() {
-            Ok(st) if st.current_state == ServiceState::Stopped => break,
-            _ => std::thread::sleep(Duration::from_millis(150)),
-        }
-    }
+    wait_for_service_stopped(&service);
     service
         .delete()
         .map_err(|e| format!("service delete failed: {e}"))?;
+
+    // Best-effort cleanup of staged binaries in C:\ProgramData\nnShaper\bin.
+    let bin_dir = PathBuf::from(SERVICE_BIN_DIR);
+    let current = env::current_exe().ok();
+    for name in SERVICE_FILES {
+        let p = bin_dir.join(name);
+        let is_self = current
+            .as_ref()
+            .map(|c| {
+                c.to_string_lossy()
+                    .eq_ignore_ascii_case(&p.to_string_lossy())
+            })
+            .unwrap_or(false);
+        if !is_self && p.exists() {
+            let _ = fs::remove_file(&p);
+        }
+    }
+
     println!("Service '{SERVICE_NAME}' stopped and removed.");
     Ok(())
 }
