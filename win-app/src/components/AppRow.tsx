@@ -94,14 +94,13 @@ export const AppRow: React.FC<AppRowProps> = ({
     const previewBps = bpsFromSlider(sliderVal, speedUnit);
     const savedBps = isDl ? dlLimit : ulLimit;
     const otherBps = isDl ? ulLimit : dlLimit;
-    const isDirty = previewBps !== savedBps;
     const isEditing = editingDir === dir;
 
     const commit = (newBps: number | null) => {
       if (isDl) {
-        onApplyRule(newBps, otherBps, isBlocked);
+        onApplyRule(newBps, otherBps, false);
       } else {
-        onApplyRule(otherBps, newBps, isBlocked);
+        onApplyRule(otherBps, newBps, false);
       }
     };
 
@@ -165,16 +164,6 @@ export const AppRow: React.FC<AppRowProps> = ({
                   : strings.unlimited(lang)}
               </button>
             )}
-            {isDirty && !isEditing && (
-              <button
-                className="inline-btn primary"
-                style={{ padding: "2px 7px", fontSize: 10.5 }}
-                disabled={!shaperAvailable}
-                onClick={() => commit(previewBps)}
-              >
-                {strings.apply(lang)}
-              </button>
-            )}
           </div>
         </div>
         <input
@@ -187,14 +176,14 @@ export const AppRow: React.FC<AppRowProps> = ({
           className="rate-range"
           style={{ accentColor: isDl ? "var(--electric-blue)" : "var(--emerald-green)" }}
           onChange={(e) => setSliderVal(parseFloat(e.target.value))}
-          onMouseUp={() => commit(bpsFromSlider(sliderVal, speedUnit))}
-          onKeyUp={() => commit(bpsFromSlider(sliderVal, speedUnit))}
+          onPointerUp={(e) => commit(bpsFromSlider(parseFloat(e.currentTarget.value), speedUnit))}
+          onKeyUp={(e) => commit(bpsFromSlider(parseFloat(e.currentTarget.value), speedUnit))}
         />
         <div className="preset-row">
           {presetOptions(speedUnit).map((opt) => (
             <button
               key={opt.label}
-              className={`preset-btn mono ${savedBps === opt.bps ? "active" : ""}`}
+              className={`preset-btn mono ${!isBlocked && savedBps === opt.bps ? "active" : ""}`}
               disabled={!shaperAvailable}
               onClick={() => {
                 setSliderVal(sliderFromBps(opt.bps, speedUnit));

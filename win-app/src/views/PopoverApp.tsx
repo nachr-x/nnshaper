@@ -97,6 +97,7 @@ export const PopoverApp: React.FC = () => {
       if (tab === "limited") {
         const isLim =
           app.rule != null &&
+          !app.rule.blocked &&
           (app.rule.download_limit_bps != null || app.rule.upload_limit_bps != null);
         return isLim || stagedKeys.has(app.app_id.toLowerCase());
       }

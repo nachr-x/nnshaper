@@ -256,18 +256,6 @@ enum L10n {
         t("Set a limit or block below to save", "在下方设置限速或拦截以保存", lang)
     }
 
-    static func helpThrottleApp(_ name: String, _ lang: ResolvedLanguage) -> String {
-        t("Throttle \(name)", "限制 \(name) 速率", lang)
-    }
-
-    static func helpUnblockApp(_ name: String, _ lang: ResolvedLanguage) -> String {
-        t("Unblock \(name)", "解除 \(name) 联网限制", lang)
-    }
-
-    static func helpBlockApp(_ name: String, _ lang: ResolvedLanguage) -> String {
-        t("Block Network for \(name)", "禁止 \(name) 联网", lang)
-    }
-
     static func downloadLimit(_ lang: ResolvedLanguage) -> String {
         t("Download Limit", "下载限速", lang)
     }
@@ -288,24 +276,12 @@ enum L10n {
         }
     }
 
-    static func helpClearLimit(isDownload: Bool, _ lang: ResolvedLanguage) -> String {
-        if isDownload {
-            return t("Clear download limit (Unlimited)", "清除下载限速（不限速）", lang)
-        } else {
-            return t("Clear upload limit (Unlimited)", "清除上传限速（不限速）", lang)
-        }
-    }
-
     static func dummynetMaxLimit(_ maxLabel: String, _ lang: ResolvedLanguage) -> String {
         t("macOS dummynet limit: max \(maxLabel)", "macOS dummynet 上限：最大 \(maxLabel)", lang)
     }
 
-    static func customPlaceholder(_ lang: ResolvedLanguage) -> String {
-        t("Custom", "自定义", lang)
-    }
-
-    static func setButton(_ lang: ResolvedLanguage) -> String {
-        t("Set", "应用", lang)
+    static func clearRule(_ lang: ResolvedLanguage) -> String {
+        t("Clear Rule", "清除规则", lang)
     }
 
     static func dropAllPackets(_ name: String, _ lang: ResolvedLanguage) -> String {

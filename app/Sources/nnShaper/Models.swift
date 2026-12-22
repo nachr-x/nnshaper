@@ -370,20 +370,10 @@ enum LimitDirection: String, Equatable {
     case upload
 }
 
-enum CustomInputUnit: String, CaseIterable, Identifiable, Equatable {
-    case kilo
-    case mega
-
-    var id: String { rawValue }
-
-    func label(for speedUnit: SpeedUnit) -> String {
-        switch (self, speedUnit) {
-        case (.kilo, .bytesPerSec): return "KB/s"
-        case (.mega, .bytesPerSec): return "MB/s"
-        case (.kilo, .bitsPerSec): return "Kbps"
-        case (.mega, .bitsPerSec): return "Mbps"
-        }
-    }
+struct ThrottlePreset: Identifiable, Equatable {
+    let label: String
+    let bps: UInt64?
+    var id: String { label }
 }
 
 struct LimitEditorTarget: Equatable {
@@ -392,10 +382,15 @@ struct LimitEditorTarget: Equatable {
 }
 
 enum CustomInputParseResult: Equatable {
-    case empty
+    case unlimited
     case invalid
     case exceedsMax(maxLabel: String)
     case valid(UInt64)
+}
+
+enum CustomInputError: Equatable {
+    case invalid
+    case exceedsMax(String)
 }
 
 enum ThrottleScale {
@@ -545,25 +540,78 @@ enum ThrottleScale {
         }
     }
 
-    static func validateCustomInput(_ text: String, inputUnit: CustomInputUnit, speedUnit: SpeedUnit) -> CustomInputParseResult {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            return .empty
+    static func presetOptions(for unit: SpeedUnit) -> [ThrottlePreset] {
+        switch unit {
+        case .bytesPerSec:
+            return [
+                ThrottlePreset(label: "250 KB/s", bps: 250 * 1024),
+                ThrottlePreset(label: "1 MB/s", bps: 1024 * 1024),
+                ThrottlePreset(label: "5 MB/s", bps: 5 * 1024 * 1024),
+                ThrottlePreset(label: "20 MB/s", bps: 20 * 1024 * 1024),
+                ThrottlePreset(label: "∞", bps: nil),
+            ]
+        case .bitsPerSec:
+            return [
+                ThrottlePreset(label: "2 Mbps", bps: 250_000),
+                ThrottlePreset(label: "10 Mbps", bps: 1_250_000),
+                ThrottlePreset(label: "50 Mbps", bps: 6_250_000),
+                ThrottlePreset(label: "200 Mbps", bps: 25_000_000),
+                ThrottlePreset(label: "∞", bps: nil),
+            ]
         }
-        guard let num = Double(trimmed), num.isFinite, num > 0 else {
+    }
+
+    static func parseCustomRateInput(_ text: String, speedUnit: SpeedUnit) -> CustomInputParseResult {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if cleaned.isEmpty
+            || cleaned == "0"
+            || cleaned == "none"
+            || cleaned == "unlimited"
+            || cleaned == "off"
+            || cleaned == "无限制"
+            || cleaned == "不限速" {
+            return .unlimited
+        }
+
+        let nsRange = NSRange(cleaned.startIndex..<cleaned.endIndex, in: cleaned)
+        guard let regex = try? NSRegularExpression(pattern: #"^(\d+(?:\.\d+)?)\s*([a-z/]*)$"#),
+              let match = regex.firstMatch(in: cleaned, range: nsRange),
+              let numRange = Range(match.range(at: 1), in: cleaned),
+              let suffixRange = Range(match.range(at: 2), in: cleaned),
+              let num = Double(cleaned[numRange]),
+              num.isFinite,
+              num > 0 else {
             return .invalid
         }
+
+        let suffix = String(cleaned[suffixRange])
+        let defaultSuffix = (speedUnit == .bytesPerSec) ? "mb/s" : "mbps"
         let rawBps: Double
-        switch (speedUnit, inputUnit) {
-        case (.bytesPerSec, .kilo):
-            rawBps = num * 1024.0
-        case (.bytesPerSec, .mega):
-            rawBps = num * 1024.0 * 1024.0
-        case (.bitsPerSec, .kilo):
-            rawBps = num * 1_000.0 / 8.0
-        case (.bitsPerSec, .mega):
-            rawBps = num * 1_000_000.0 / 8.0
+        if suffix.isEmpty || suffix == defaultSuffix {
+            rawBps = (speedUnit == .bytesPerSec)
+                ? num * 1024.0 * 1024.0
+                : (num * 1_000_000.0) / 8.0
+        } else {
+            switch suffix {
+            case "kb/s", "kb", "k":
+                rawBps = num * 1024.0
+            case "mb/s", "mb", "m":
+                rawBps = num * 1024.0 * 1024.0
+            case "gb/s", "gb", "g":
+                rawBps = num * 1024.0 * 1024.0 * 1024.0
+            case "kbps":
+                rawBps = (num * 1_000.0) / 8.0
+            case "mbps":
+                rawBps = (num * 1_000_000.0) / 8.0
+            case "gbps":
+                rawBps = (num * 1_000_000_000.0) / 8.0
+            case "b/s", "b":
+                rawBps = num
+            default:
+                return .invalid
+            }
         }
+
         guard rawBps.isFinite else {
             return .invalid
         }
@@ -575,41 +623,10 @@ enum ThrottleScale {
         return .valid(UInt64(clamped))
     }
 
-    static func parseCustomInput(_ text: String, inputUnit: CustomInputUnit, speedUnit: SpeedUnit) -> UInt64? {
-        if case .valid(let bps) = validateCustomInput(text, inputUnit: inputUnit, speedUnit: speedUnit) {
-            return bps
-        }
-        return nil
-    }
-
-    static func prefillInput(for bps: UInt64?, speedUnit: SpeedUnit) -> (text: String, unit: CustomInputUnit) {
+    static func prefillCustomText(for bps: UInt64?, speedUnit: SpeedUnit) -> String {
         guard let bps, bps > 0 else {
-            return ("", .kilo)
+            return ""
         }
-        switch speedUnit {
-        case .bytesPerSec:
-            let kb = Double(bps) / 1024.0
-            if kb >= 1024.0 {
-                return (formatInputNumber(kb / 1024.0), .mega)
-            }
-            return (formatInputNumber(kb), .kilo)
-        case .bitsPerSec:
-            let kbit = Double(bps) * 8.0 / 1_000.0
-            if kbit >= 1_000.0 {
-                return (formatInputNumber(kbit / 1_000.0), .mega)
-            }
-            return (formatInputNumber(kbit), .kilo)
-        }
-    }
-
-    private static func formatInputNumber(_ val: Double) -> String {
-        let rounded = (val * 100.0).rounded() / 100.0
-        if abs(rounded - rounded.rounded()) < 0.005 {
-            return String(format: "%.0f", rounded)
-        }
-        if abs(rounded * 10.0 - (rounded * 10.0).rounded()) < 0.05 {
-            return String(format: "%.1f", rounded)
-        }
-        return String(format: "%.2f", rounded)
+        return SpeedFormatter.formatLimitBadgeRate(bps, unit: speedUnit)
     }
 }

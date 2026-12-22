@@ -36,24 +36,49 @@ pub fn get_initial_state(state: State<'_, AppState>) -> InitialState {
     }
 }
 
+fn emit_fresh_snapshot(app: &AppHandle, state: &AppState) {
+    if let Ok(snap) = pipe_client::get_snapshot() {
+        let payload = SnapshotPayload {
+            daemon_connected: true,
+            snapshot: snap,
+        };
+        if let Ok(mut slot) = state.latest_payload.lock() {
+            *slot = payload.clone();
+        }
+        let _ = app.emit("nnshaper:snapshot", &payload);
+    }
+}
+
 #[tauri::command]
 pub fn set_rule(
+    app: AppHandle,
+    state: State<'_, AppState>,
     app_id: String,
     download_limit_bps: Option<u64>,
     upload_limit_bps: Option<u64>,
     blocked: bool,
 ) -> Result<(), String> {
-    pipe_client::set_rule(app_id, download_limit_bps, upload_limit_bps, blocked)
+    pipe_client::set_rule(app_id, download_limit_bps, upload_limit_bps, blocked)?;
+    emit_fresh_snapshot(&app, &state);
+    Ok(())
 }
 
 #[tauri::command]
-pub fn reset_all() -> Result<(), String> {
-    pipe_client::reset_all()
+pub fn reset_all(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    pipe_client::reset_all()?;
+    emit_fresh_snapshot(&app, &state);
+    Ok(())
 }
 
 #[tauri::command]
-pub fn set_enabled(enabled: bool) -> Result<(), String> {
-    pipe_client::set_enabled(enabled)
+pub fn set_enabled(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    pipe_client::set_enabled(enabled)?;
+    emit_fresh_snapshot(&app, &state);
+    Ok(())
 }
 
 #[tauri::command]

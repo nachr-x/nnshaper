@@ -40,7 +40,6 @@ export const strings = {
   blockNetwork: (l: ResolvedLanguage) => t("Block Network", "禁止联网", l),
   blockNetworkDesc: (l: ResolvedLanguage) =>
     t("Zero-first-packet WFP block", "WFP 零首包阻断", l),
-  apply: (l: ResolvedLanguage) => t("Apply", "应用", l),
   cancel: (l: ResolvedLanguage) => t("Cancel", "取消", l),
   clearRule: (l: ResolvedLanguage) => t("Clear Rule", "清除规则", l),
   emptyActive: (l: ResolvedLanguage) =>

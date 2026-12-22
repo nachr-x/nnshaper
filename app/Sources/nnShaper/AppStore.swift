@@ -46,10 +46,13 @@ final class AppStore: ObservableObject {
         didSet { syncInteractionFreeze() }
     }
     @Published var activeLimitEditor: LimitEditorTarget? {
-        didSet { syncInteractionFreeze() }
+        didSet {
+            customLimitError = nil
+            syncInteractionFreeze()
+        }
     }
     @Published var customLimitInput: String = ""
-    @Published var customLimitUnit: CustomInputUnit = .kilo
+    @Published var customLimitError: CustomInputError? = nil
     @Published var appLanguage: AppLanguage {
         didSet {
             UserDefaults.standard.set(appLanguage.rawValue, forKey: "nnshaper.language")
@@ -179,17 +182,17 @@ final class AppStore: ObservableObject {
 
     func toggleLimitEditor(appId: String, direction: LimitDirection, currentBps: UInt64?) {
         let target = LimitEditorTarget(appId: appId, direction: direction)
+        customLimitError = nil
         if activeLimitEditor == target {
             activeLimitEditor = nil
         } else {
-            let prefill = ThrottleScale.prefillInput(for: currentBps, speedUnit: speedUnit)
-            customLimitInput = prefill.text
-            customLimitUnit = prefill.unit
+            customLimitInput = ThrottleScale.prefillCustomText(for: currentBps, speedUnit: speedUnit)
             activeLimitEditor = target
         }
     }
 
     func closeLimitEditor() {
+        customLimitError = nil
         activeLimitEditor = nil
     }
 
@@ -648,12 +651,22 @@ final class AppStore: ObservableObject {
     }
 
     func setRule(appId: String, downloadLimitBps: UInt64?, uploadLimitBps: UInt64?, blocked: Bool) {
+        let wasStaged = stagedApps.contains(where: { $0.appId == appId })
+        let isClearing = !blocked && downloadLimitBps == nil && uploadLimitBps == nil
+        if isClearing {
+            stagedApps.removeAll { $0.appId == appId }
+            if !snapshot.apps.contains(where: { $0.appId == appId }) && expandedAppId == appId {
+                expandedAppId = nil
+            }
+            if !isDaemonConnected && wasStaged {
+                return
+            }
+        }
         guard isDaemonConnected else {
             daemonActionMessage = .requiresDaemon
             onOpenSettings?()
             return
         }
-        let wasStaged = stagedApps.contains(where: { $0.appId == appId })
         let isLimitedRule = !blocked && (downloadLimitBps != nil || uploadLimitBps != nil)
         let client = self.daemonClient
         workerQueue.async { [weak self] in
