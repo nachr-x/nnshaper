@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { AppTrafficEntry, LimitDirection, ResolvedLanguage, SpeedUnit } from "../types";
 import {
@@ -22,7 +22,7 @@ interface AppRowProps {
   shaperAvailable: boolean;
   onHoverChange: (hovered: boolean) => void;
   onToggleExpand: () => void;
-  onApplyRule: (dlBps: number | null, ulBps: number | null, blocked: boolean) => void;
+  onApplyRule: (dlBps: number | null, ulBps: number | null, blocked: boolean) => Promise<void> | void;
 }
 
 export const AppRow: React.FC<AppRowProps> = ({
@@ -40,12 +40,12 @@ export const AppRow: React.FC<AppRowProps> = ({
     const p = app.bundle_path || app.app_id;
     return iconCache.get(p) ?? null;
   });
-  const [draftDl, setDraftDl] = useState<number>(
-    sliderFromBps(app.rule?.download_limit_bps, speedUnit)
-  );
-  const [draftUl, setDraftUl] = useState<number>(
-    sliderFromBps(app.rule?.upload_limit_bps, speedUnit)
-  );
+  const [draftDl, setDraftDl] = useState<number | null>(null);
+  const [draftUl, setDraftUl] = useState<number | null>(null);
+  const sliderDirtyRef = useRef<{ download: boolean; upload: boolean }>({
+    download: false,
+    upload: false,
+  });
   const [editingDir, setEditingDir] = useState<LimitDirection | null>(null);
   const [customText, setCustomText] = useState("");
   const [customError, setCustomError] = useState(false);
@@ -72,9 +72,11 @@ export const AppRow: React.FC<AppRowProps> = ({
   }, [app.bundle_path, app.app_id]);
 
   useEffect(() => {
-    setDraftDl(sliderFromBps(app.rule?.download_limit_bps, speedUnit));
-    setDraftUl(sliderFromBps(app.rule?.upload_limit_bps, speedUnit));
-  }, [app.rule?.download_limit_bps, app.rule?.upload_limit_bps, speedUnit, isExpanded]);
+    setDraftDl(null);
+    setDraftUl(null);
+    sliderDirtyRef.current.download = false;
+    sliderDirtyRef.current.upload = false;
+  }, [app.app_id, speedUnit, isExpanded]);
 
   const isBlocked = app.rule?.blocked ?? false;
   const dlLimit = app.rule?.download_limit_bps ?? null;
@@ -89,18 +91,23 @@ export const AppRow: React.FC<AppRowProps> = ({
 
   const renderLimitSection = (dir: LimitDirection) => {
     const isDl = dir === "download";
-    const sliderVal = isDl ? draftDl : draftUl;
-    const setSliderVal = isDl ? setDraftDl : setDraftUl;
-    const previewBps = bpsFromSlider(sliderVal, speedUnit);
+    const draftVal = isDl ? draftDl : draftUl;
+    const setDraftVal = isDl ? setDraftDl : setDraftUl;
     const savedBps = isDl ? dlLimit : ulLimit;
     const otherBps = isDl ? ulLimit : dlLimit;
+    const sliderVal = draftVal ?? sliderFromBps(savedBps, speedUnit);
+    const displayBps = draftVal !== null ? bpsFromSlider(draftVal, speedUnit) : savedBps;
     const isEditing = editingDir === dir;
 
-    const commit = (newBps: number | null) => {
-      if (isDl) {
-        onApplyRule(newBps, otherBps, false);
-      } else {
-        onApplyRule(otherBps, newBps, false);
+    const commit = async (newBps: number | null) => {
+      try {
+        if (isDl) {
+          await onApplyRule(newBps, otherBps, false);
+        } else {
+          await onApplyRule(otherBps, newBps, false);
+        }
+      } finally {
+        setDraftVal(null);
       }
     };
 
@@ -112,8 +119,9 @@ export const AppRow: React.FC<AppRowProps> = ({
       }
       setCustomError(false);
       setEditingDir(null);
-      setSliderVal(sliderFromBps(parsed, speedUnit));
-      commit(parsed);
+      sliderDirtyRef.current[dir] = false;
+      setDraftVal(null);
+      void commit(parsed);
     };
 
     return (
@@ -155,12 +163,12 @@ export const AppRow: React.FC<AppRowProps> = ({
                   setEditingDir(dir);
                   setCustomError(false);
                   setCustomText(
-                    previewBps != null ? formatLimitBadgeRate(previewBps, speedUnit) : ""
+                    displayBps != null ? formatLimitBadgeRate(displayBps, speedUnit) : ""
                   );
                 }}
               >
-                {previewBps != null
-                  ? formatLimitBadgeRate(previewBps, speedUnit)
+                {displayBps != null
+                  ? formatLimitBadgeRate(displayBps, speedUnit)
                   : strings.unlimited(lang)}
               </button>
             )}
@@ -175,9 +183,20 @@ export const AppRow: React.FC<AppRowProps> = ({
           disabled={!shaperAvailable}
           className="rate-range"
           style={{ accentColor: isDl ? "var(--electric-blue)" : "var(--emerald-green)" }}
-          onChange={(e) => setSliderVal(parseFloat(e.target.value))}
-          onPointerUp={(e) => commit(bpsFromSlider(parseFloat(e.currentTarget.value), speedUnit))}
-          onKeyUp={(e) => commit(bpsFromSlider(parseFloat(e.currentTarget.value), speedUnit))}
+          onChange={(e) => {
+            sliderDirtyRef.current[dir] = true;
+            setDraftVal(parseFloat(e.target.value));
+          }}
+          onPointerUp={(e) => {
+            if (!sliderDirtyRef.current[dir]) return;
+            sliderDirtyRef.current[dir] = false;
+            void commit(bpsFromSlider(parseFloat(e.currentTarget.value), speedUnit));
+          }}
+          onKeyUp={(e) => {
+            if (!sliderDirtyRef.current[dir]) return;
+            sliderDirtyRef.current[dir] = false;
+            void commit(bpsFromSlider(parseFloat(e.currentTarget.value), speedUnit));
+          }}
         />
         <div className="preset-row">
           {presetOptions(speedUnit).map((opt) => (
@@ -186,8 +205,9 @@ export const AppRow: React.FC<AppRowProps> = ({
               className={`preset-btn mono ${!isBlocked && savedBps === opt.bps ? "active" : ""}`}
               disabled={!shaperAvailable}
               onClick={() => {
-                setSliderVal(sliderFromBps(opt.bps, speedUnit));
-                commit(opt.bps);
+                sliderDirtyRef.current[dir] = false;
+                setDraftVal(null);
+                void commit(opt.bps);
               }}
             >
               {opt.label}
