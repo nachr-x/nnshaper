@@ -113,4 +113,47 @@ export const strings = {
       "Windows 服务 (nnshaperd) · WFP + WinDivert 靶向限速 · 不修改系统路由表，兼容 VPN 与代理",
       l
     ),
+  openStatsHelp: (l: ResolvedLanguage) => t("Open Traffic Statistics", "打开流量统计", l),
+  statsRangeToday: (l: ResolvedLanguage) => t("Today", "今天", l),
+  statsRangeDays7: (l: ResolvedLanguage) => t("7D", "7天", l),
+  statsRangeDays30: (l: ResolvedLanguage) => t("30D", "30天", l),
+  statsRangeThisMonth: (l: ResolvedLanguage) => t("Month", "本月", l),
+  statsRangeMonths12: (l: ResolvedLanguage) => t("12M", "近1年", l),
+  statsRangeAllTime: (l: ResolvedLanguage) => t("All", "全部", l),
+  statsExportCsv: (l: ResolvedLanguage) => t("Export CSV", "导出 CSV", l),
+  statsExportSuccess: (l: ResolvedLanguage) => t("CSV exported", "已导出 CSV", l),
+  statsExportFailed: (l: ResolvedLanguage) => t("Failed to export CSV", "导出 CSV 失败", l),
+  statsTotalTraffic: (l: ResolvedLanguage) => t("Total Traffic", "总流量", l),
+  statsTrendTitle: (l: ResolvedLanguage) => t("Traffic Trend", "流量趋势", l),
+  statsAllApps: (l: ResolvedLanguage) => t("All Apps", "全部应用", l),
+  statsAppsHeading: (n: number, l: ResolvedLanguage) =>
+    t(`Applications (${n})`, `应用排行 (${n})`, l),
+  statsColApp: (l: ResolvedLanguage) => t("App", "应用", l),
+  statsColShare: (l: ResolvedLanguage) => t("Share", "占比", l),
+  statsSortTotal: (l: ResolvedLanguage) => t("Total", "合计", l),
+  statsOtherProcesses: (l: ResolvedLanguage) => t("Other Processes", "其他进程", l),
+  statsSearchPlaceholder: (l: ResolvedLanguage) => t("Filter apps...", "搜索应用...", l),
+  statsRefresh: (l: ResolvedLanguage) => t("Refresh", "刷新", l),
+  statsClearHistory: (l: ResolvedLanguage) => t("Clear History", "清除历史", l),
+  statsClearConfirmAll: (l: ResolvedLanguage) =>
+    t("Clear all recorded traffic history?", "确定清空所有历史流量记录吗？", l),
+  statsClearConfirmApp: (name: string, l: ResolvedLanguage) =>
+    t(`Clear recorded traffic history for ${name}?`, `确定清除 ${name} 的历史流量记录吗？`, l),
+  confirmClear: (l: ResolvedLanguage) => t("Confirm", "确认清除", l),
+  statsNoData: (l: ResolvedLanguage) =>
+    t("No traffic history recorded for this period yet.", "该时间段暂无流量记录。", l),
+  statsDaemonRequiredTitle: (l: ResolvedLanguage) =>
+    t("Background Service Required", "需要启用后台服务", l),
+  statsDaemonRequiredDesc: (l: ResolvedLanguage) =>
+    t(
+      "Install and start nnshaperd in Settings to record persistent per-app traffic history.",
+      "请在设置中安装并启动 nnshaperd 服务，以开启跨会话按应用流量历史统计。",
+      l
+    ),
+  statsOpenSettings: (l: ResolvedLanguage) => t("Open Settings", "打开设置", l),
+  statsDrillDownHint: (l: ResolvedLanguage) =>
+    t("Click an app to view its trend", "点击应用可查看独立趋势", l),
+  statsResetView: (l: ResolvedLanguage) => t("Show All", "返回全部", l),
+  statsLoadError: (l: ResolvedLanguage) =>
+    t("Failed to load traffic statistics.", "读取流量统计失败。", l),
 };

@@ -152,4 +152,27 @@ final class DaemonClient: @unchecked Sendable {
     func setEnabled(_ enabled: Bool) -> Bool {
         sendRaw(["cmd": "set_enabled", "enabled": enabled])?.ok == true
     }
+
+    func getTrafficStats(range: StatsRange, appKey: String?, topN: Int = 100) -> TrafficStatsResponse? {
+        var req: [String: Any] = [
+            "cmd": "get_traffic_stats",
+            "range": range.rawValue,
+            "top_n": topN,
+        ]
+        if let appKey, !appKey.isEmpty {
+            req["app_key"] = appKey
+        }
+        return sendRaw(req)?.stats
+    }
+
+    @discardableResult
+    func clearTrafficHistory(appKey: String?) -> Bool {
+        var req: [String: Any] = [
+            "cmd": "clear_traffic_history",
+        ]
+        if let appKey, !appKey.isEmpty {
+            req["app_key"] = appKey
+        }
+        return sendRaw(req)?.ok == true
+    }
 }

@@ -109,6 +109,7 @@ struct DaemonResponse: Codable {
     let shaperAvailable: Bool?
     let enabled: Bool?
     let snapshot: DaemonSnapshot?
+    let stats: TrafficStatsResponse?
 
     enum CodingKeys: String, CodingKey {
         case ok
@@ -117,6 +118,114 @@ struct DaemonResponse: Codable {
         case shaperAvailable = "shaper_available"
         case enabled
         case snapshot
+        case stats
+    }
+}
+
+enum StatsRange: String, Codable, CaseIterable, Identifiable {
+    case today = "today"
+    case days7 = "days7"
+    case days30 = "days30"
+    case thisMonth = "this_month"
+    case months12 = "months12"
+    case allTime = "all_time"
+
+    var id: String { rawValue }
+
+    func title(in lang: ResolvedLanguage) -> String {
+        switch self {
+        case .today: return L10n.statsRangeToday(lang)
+        case .days7: return L10n.statsRangeDays7(lang)
+        case .days30: return L10n.statsRangeDays30(lang)
+        case .thisMonth: return L10n.statsRangeThisMonth(lang)
+        case .months12: return L10n.statsRangeMonths12(lang)
+        case .allTime: return L10n.statsRangeAllTime(lang)
+        }
+    }
+}
+
+enum StatsSortField: String, CaseIterable, Identifiable {
+    case total
+    case download
+    case upload
+
+    var id: String { rawValue }
+
+    func title(in lang: ResolvedLanguage) -> String {
+        switch self {
+        case .total: return L10n.statsSortTotal(lang)
+        case .download: return L10n.download(lang)
+        case .upload: return L10n.upload(lang)
+        }
+    }
+}
+
+struct TrafficBucket: Codable, Equatable, Identifiable {
+    let label: String
+    let bucketKey: String
+    let rxBytes: UInt64
+    let txBytes: UInt64
+
+    var id: String { bucketKey }
+    var totalBytes: UInt64 { rxBytes &+ txBytes }
+
+    enum CodingKeys: String, CodingKey {
+        case label
+        case bucketKey = "bucket_key"
+        case rxBytes = "rx_bytes"
+        case txBytes = "tx_bytes"
+    }
+}
+
+struct AppStatsEntry: Codable, Equatable, Identifiable {
+    let appId: String
+    let appKey: String
+    let name: String
+    let bundlePath: String?
+    let rxBytes: UInt64
+    let txBytes: UInt64
+    let lastSeenUnixMs: UInt64
+
+    var id: String { appKey }
+    var totalBytes: UInt64 { rxBytes &+ txBytes }
+
+    enum CodingKeys: String, CodingKey {
+        case appId = "app_id"
+        case appKey = "app_key"
+        case name
+        case bundlePath = "bundle_path"
+        case rxBytes = "rx_bytes"
+        case txBytes = "tx_bytes"
+        case lastSeenUnixMs = "last_seen_unix_ms"
+    }
+}
+
+struct TrafficStatsResponse: Codable, Equatable {
+    let range: StatsRange
+    let granularity: String
+    let selectedAppKey: String?
+    let selectedAppName: String?
+    let totalRxBytes: UInt64
+    let totalTxBytes: UInt64
+    let appsTotalRxBytes: UInt64
+    let appsTotalTxBytes: UInt64
+    let buckets: [TrafficBucket]
+    let apps: [AppStatsEntry]
+
+    var totalBytes: UInt64 { totalRxBytes &+ totalTxBytes }
+    var appsTotalBytes: UInt64 { appsTotalRxBytes &+ appsTotalTxBytes }
+
+    enum CodingKeys: String, CodingKey {
+        case range
+        case granularity
+        case selectedAppKey = "selected_app_key"
+        case selectedAppName = "selected_app_name"
+        case totalRxBytes = "total_rx_bytes"
+        case totalTxBytes = "total_tx_bytes"
+        case appsTotalRxBytes = "apps_total_rx_bytes"
+        case appsTotalTxBytes = "apps_total_tx_bytes"
+        case buckets
+        case apps
     }
 }
 

@@ -70,3 +70,36 @@ export interface ResolvedExe {
   name: string;
   bundle_path: string;
 }
+
+export type StatsRange = "today" | "days7" | "days30" | "this_month" | "months12" | "all_time";
+export type StatsSortField = "total" | "download" | "upload";
+
+export interface TrafficBucket {
+  label: string;
+  bucket_key: string;
+  rx_bytes: number;
+  tx_bytes: number;
+}
+
+export interface AppStatsEntry {
+  app_id: string;
+  app_key: string;
+  name: string;
+  bundle_path: string | null;
+  rx_bytes: number;
+  tx_bytes: number;
+  last_seen_unix_ms: number;
+}
+
+export interface TrafficStatsResponse {
+  range: StatsRange;
+  granularity: string;
+  selected_app_key: string | null;
+  selected_app_name: string | null;
+  total_rx_bytes: number;
+  total_tx_bytes: number;
+  apps_total_rx_bytes: number;
+  apps_total_tx_bytes: number;
+  buckets: TrafficBucket[];
+  apps: AppStatsEntry[];
+}

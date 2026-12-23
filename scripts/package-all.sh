@@ -133,7 +133,7 @@ build_windows() {
     --exclude='._*' \
     --exclude='.DS_Store' \
     daemon win-app scripts/build-windows.ps1 LICENSE \
-    | ssh "${SSH_OPTS[@]}" "${WIN_HOST}" "tar -xf - -C \"${WIN_DIR}\""
+    | ssh "${SSH_OPTS[@]}" "${WIN_HOST}" "tar -xmf - -C \"${WIN_DIR}\""
 
   local ps_args=""
   if [[ "${DO_CLEAN}" -eq 1 ]]; then
@@ -148,7 +148,7 @@ build_windows() {
 
   echo "==> [Windows] Pulling installer and checksum back to build/..."
   ssh "${SSH_OPTS[@]}" "${WIN_HOST}" "powershell -NoProfile -Command \"Set-Location -LiteralPath (Join-Path '${ps_dir}' 'build'); tar -cf - '${WIN_INSTALLER}' '${WIN_INSTALLER}.sha256'\"" \
-    | tar -xf - -C "${ROOT_DIR}/build"
+    | tar -xmf - -C "${ROOT_DIR}/build"
 
   echo "==> [Windows] Done: build/${WIN_INSTALLER}"
 }

@@ -6,7 +6,7 @@ use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State};
 
 use crate::icon_extract;
-use crate::pipe_client::{self, SnapshotPayload};
+use crate::pipe_client::{self, SnapshotPayload, StatsRange, TrafficStatsResponse};
 use crate::system::{self, ResolvedExe, UiSettings};
 
 pub struct AppState {
@@ -237,6 +237,38 @@ pub fn open_settings_window(app: AppHandle) {
         let _ = win.show();
         let _ = win.set_focus();
     }
+}
+
+#[tauri::command]
+pub fn open_stats_window(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("stats") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        let _ = app.emit("nnshaper:stats-opened", ());
+    }
+}
+
+#[tauri::command]
+pub fn get_traffic_stats(
+    range: StatsRange,
+    app_key: Option<String>,
+    top_n: Option<usize>,
+) -> Result<TrafficStatsResponse, String> {
+    pipe_client::get_traffic_stats(range, app_key, top_n)
+}
+
+#[tauri::command]
+pub fn clear_traffic_history(app_key: Option<String>) -> Result<(), String> {
+    pipe_client::clear_traffic_history(app_key)
+}
+
+#[tauri::command]
+pub fn write_csv_file(path: String, content: String) -> Result<(), String> {
+    let mut payload = String::with_capacity(content.len() + 3);
+    payload.push('\u{FEFF}');
+    payload.push_str(&content);
+    std::fs::write(&path, payload.as_bytes()).map_err(|e| format!("failed to write csv: {e}"))
 }
 
 #[tauri::command]

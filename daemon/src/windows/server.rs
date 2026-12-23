@@ -27,6 +27,7 @@ use crate::config::StateStore;
 use crate::monitor::MonitorState;
 use crate::protocol::{AppRule, Request, Response};
 use crate::shaper::ShaperEngine;
+use crate::stats::StatsStore;
 
 pub const DEFAULT_PIPE_NAME: &str = r"\\.\pipe\nnshaper";
 
@@ -161,6 +162,7 @@ pub fn run_pipe_server(
     monitor: Arc<Mutex<MonitorState>>,
     shaper: Arc<Mutex<ShaperEngine>>,
     state_store: Arc<StateStore>,
+    stats_store: Arc<StatsStore>,
     running: Arc<AtomicBool>,
 ) -> std::io::Result<()> {
     let pipe_w = to_wide_null(pipe_name);
@@ -255,11 +257,12 @@ pub fn run_pipe_server(
         let mon = Arc::clone(&monitor);
         let shp = Arc::clone(&shaper);
         let store = Arc::clone(&state_store);
+        let stats = Arc::clone(&stats_store);
         let pipe_raw = pipe.0 as usize;
         std::thread::spawn(move || {
             let h = HANDLE(pipe_raw as *mut c_void);
             if let Ok(stream) = PipeStream::new(h) {
-                handle_client(stream, mon, shp, store);
+                handle_client(stream, mon, shp, store, stats);
             } else {
                 unsafe {
                     let _ = CloseHandle(h);
@@ -279,6 +282,7 @@ fn handle_client(
     monitor: Arc<Mutex<MonitorState>>,
     shaper: Arc<Mutex<ShaperEngine>>,
     state_store: Arc<StateStore>,
+    stats_store: Arc<StatsStore>,
 ) {
     let handle = stream.handle;
     let Ok(writer_event) = (unsafe { CreateEventW(None, true, false, None) }) else {
@@ -298,7 +302,7 @@ fn handle_client(
                     continue;
                 }
                 let resp = match serde_json::from_str::<Request>(trimmed) {
-                    Ok(req) => dispatch_request(req, &monitor, &shaper, &state_store),
+                    Ok(req) => dispatch_request(req, &monitor, &shaper, &state_store, &stats_store),
                     Err(e) => Response::err(format!("invalid json: {e}")),
                 };
                 if let Ok(mut json) = serde_json::to_string(&resp) {
@@ -365,6 +369,7 @@ fn dispatch_request(
     monitor: &Arc<Mutex<MonitorState>>,
     shaper: &Arc<Mutex<ShaperEngine>>,
     state_store: &Arc<StateStore>,
+    stats_store: &Arc<StatsStore>,
 ) -> Response {
     match req {
         Request::Ping => {
@@ -379,6 +384,7 @@ fn dispatch_request(
                 shaper_available: Some(available),
                 enabled: Some(enabled),
                 snapshot: None,
+                stats: None,
             }
         }
         Request::GetSnapshot => {
@@ -396,6 +402,7 @@ fn dispatch_request(
                 shaper_available: None,
                 enabled: None,
                 snapshot: Some(snap),
+                stats: None,
             }
         }
         Request::SetRule {
@@ -442,6 +449,20 @@ fn dispatch_request(
             }
             state_store.persist_latest(shaper);
             Response::ok_simple()
+        }
+        Request::GetTrafficStats {
+            range,
+            app_key,
+            top_n,
+        } => match stats_store.query_stats(range, app_key.as_deref(), top_n) {
+            Ok(stats) => Response::ok_stats(stats),
+            Err(err) => Response::err(err),
+        },
+        Request::ClearTrafficHistory { app_key } => {
+            match stats_store.clear_history(app_key.as_deref()) {
+                Ok(()) => Response::ok_simple(),
+                Err(err) => Response::err(err),
+            }
         }
     }
 }

@@ -1,5 +1,9 @@
 use std::fs;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+
+#[cfg(target_os = "windows")]
+const DAEMON_LOG_PATH: &str = r"C:\ProgramData\nnShaper\logs\nnshaperd.log";
 
 use serde::{Deserialize, Serialize};
 
@@ -314,10 +318,42 @@ pub fn find_daemon_executable() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.exists())
 }
 
+fn read_latest_log_error(path: &Path, prev_len: u64) -> Option<String> {
+    let mut file = fs::File::open(path).ok()?;
+    let cur_len = file.metadata().ok()?.len();
+    let offset = if cur_len >= prev_len { prev_len } else { 0 };
+    if cur_len == offset {
+        return None;
+    }
+    file.seek(SeekFrom::Start(offset)).ok()?;
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf).ok()?;
+    let tail = String::from_utf8_lossy(&buf);
+
+    let mut last_non_empty: Option<String> = None;
+    for line in tail.lines().rev() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if last_non_empty.is_none() {
+            last_non_empty = Some(trimmed.to_string());
+        }
+        if let Some((_, rest)) = trimmed.split_once("[ERROR]") {
+            let msg = rest.trim();
+            if !msg.is_empty() {
+                return Some(msg.to_string());
+            }
+        }
+    }
+    last_non_empty
+}
+
 #[cfg(target_os = "windows")]
 pub fn run_daemon_admin_action(flag: &str) -> Result<(), String> {
     let daemon_exe = find_daemon_executable()
         .ok_or_else(|| "Could not find nnshaperd.exe in application resources.".to_string())?;
+    let prev_log_len = fs::metadata(DAEMON_LOG_PATH).map(|m| m.len()).unwrap_or(0);
     let verb_w = to_wide_null("runas");
     let file_w = to_wide_null(&daemon_exe.display().to_string());
     let params_w = to_wide_null(flag);
@@ -347,6 +383,11 @@ pub fn run_daemon_admin_action(flag: &str) -> Result<(), String> {
         let _ = CloseHandle(sei.hProcess);
         if exit_code == 0 {
             Ok(())
+        } else if let Some(detail) = read_latest_log_error(Path::new(DAEMON_LOG_PATH), prev_log_len)
+        {
+            Err(format!(
+                "nnshaperd {flag} failed (code {exit_code}): {detail}"
+            ))
         } else {
             Err(format!("nnshaperd {flag} exited with code {exit_code}"))
         }
@@ -525,7 +566,8 @@ pub fn is_zh_language(lang_pref: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_zh_language, normalize_noise_threshold};
+    use super::{is_zh_language, normalize_noise_threshold, read_latest_log_error};
+    use std::fs;
 
     #[test]
     fn explicit_language_preferences() {
@@ -541,5 +583,40 @@ mod tests {
         assert_eq!(normalize_noise_threshold(1024), 1024);
         assert_eq!(normalize_noise_threshold(5120), 1024);
         assert_eq!(normalize_noise_threshold(10240), 1024);
+    }
+
+    #[test]
+    fn read_latest_log_error_reads_tail_and_handles_rotation() {
+        let dir = std::env::temp_dir().join(format!("nnshaper_sys_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let log_path = dir.join("nnshaperd.log");
+
+        let initial = "[2026-12-22 10:00:00] [ERROR] old error\n";
+        fs::write(&log_path, initial).expect("write initial");
+        let prev_len = initial.len() as u64;
+
+        // No new bytes -> None (does not re-surface old error).
+        assert_eq!(read_latest_log_error(&log_path, prev_len), None);
+
+        // Append new error + trailing info -> picks latest [ERROR] from new tail.
+        let combined = format!(
+            "{initial}[2026-12-22 10:01:00] [INFO] starting\n[2026-12-22 10:01:01] [ERROR] --install-service: copy failed\n[2026-12-22 10:01:02] [INFO] done\n"
+        );
+        fs::write(&log_path, &combined).expect("write combined");
+        assert_eq!(
+            read_latest_log_error(&log_path, prev_len).as_deref(),
+            Some("--install-service: copy failed")
+        );
+
+        // Simulate rotation where current file is smaller than prev_len.
+        let rotated = "[2026-12-22 11:00:00] [ERROR] fresh error after rotate\n";
+        fs::write(&log_path, rotated).expect("write rotated");
+        assert_eq!(
+            read_latest_log_error(&log_path, combined.len() as u64).as_deref(),
+            Some("fresh error after rotate")
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

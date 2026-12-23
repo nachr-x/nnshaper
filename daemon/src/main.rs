@@ -5,6 +5,7 @@ mod monitor;
 mod server;
 #[cfg(target_os = "macos")]
 mod shaper;
+mod stats;
 
 #[cfg(target_os = "windows")]
 #[path = "windows/monitor.rs"]
@@ -42,7 +43,7 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod macos_impl {
-use super::{config, monitor, process, server, shaper};
+use super::{config, monitor, process, server, shaper, stats};
 
 use std::collections::{HashMap, HashSet};
 use std::env;
@@ -106,6 +107,7 @@ fn sync_shaper_once(monitor: &Arc<Mutex<MonitorState>>, shaper: &Arc<Mutex<Shape
 pub fn main() {
     let mut socket_path = DEFAULT_SOCKET_PATH.to_string();
     let mut state_path_arg: Option<PathBuf> = None;
+    let mut stats_db_arg: Option<PathBuf> = None;
     let mut no_pf = false;
 
     let mut args = env::args().skip(1);
@@ -121,12 +123,17 @@ pub fn main() {
                     state_path_arg = Some(PathBuf::from(val));
                 }
             }
+            "--stats-db" => {
+                if let Some(val) = args.next() {
+                    stats_db_arg = Some(PathBuf::from(val));
+                }
+            }
             "--no-pf" => {
                 no_pf = true;
             }
             "--help" | "-h" => {
                 println!(
-                    "nnshaperd {}\nUsage: nnshaperd [--socket <path>] [--state <path>] [--no-pf]",
+                    "nnshaperd {}\nUsage: nnshaperd [--socket <path>] [--state <path>] [--stats-db <path>] [--no-pf]",
                     env!("CARGO_PKG_VERSION")
                 );
                 return;
@@ -160,8 +167,16 @@ pub fn main() {
         Some(PathBuf::from(config::DEFAULT_STATE_PATH))
     };
     let state_store = Arc::new(config::StateStore::new(state_path));
+    let stats_db_path = if let Some(explicit) = stats_db_arg {
+        Some(explicit)
+    } else if no_pf {
+        None
+    } else {
+        Some(PathBuf::from(stats::DEFAULT_STATS_DB_PATH))
+    };
+    let stats_store = Arc::new(stats::StatsStore::open(stats_db_path));
 
-    let monitor = Arc::new(Mutex::new(MonitorState::new()));
+    let monitor = Arc::new(Mutex::new(MonitorState::with_stats(Arc::clone(&stats_store))));
     let shaper = Arc::new(Mutex::new(ShaperEngine::new(no_pf)));
     let mut initial_watched: HashSet<String> = HashSet::new();
     if let Some(persisted) = state_store.load() {
@@ -186,7 +201,7 @@ pub fn main() {
     let ntstat_active = ntstat_stream.is_some();
 
     eprintln!(
-        "nnshaperd starting (socket={}, shaper_available={}, collector={}, state={})",
+        "nnshaperd starting (socket={}, shaper_available={}, collector={}, state={}, stats_db={})",
         socket_path,
         shaper.lock().map(|s| s.available).unwrap_or(false),
         if ntstat_active {
@@ -194,7 +209,8 @@ pub fn main() {
         } else {
             "nettop-fallback"
         },
-        state_store.path_display()
+        state_store.path_display(),
+        stats_store.path_display()
     );
 
     let nettop_pid = Arc::new(AtomicI32::new(0));
@@ -202,6 +218,7 @@ pub fn main() {
     let ntstat_weak = ntstat_stream.as_ref().map(Arc::downgrade);
     let if_handle = monitor::spawn_interface_sampler(
         Arc::clone(&monitor),
+        Arc::clone(&stats_store),
         Arc::clone(&running),
         ntstat_weak.clone(),
     );
@@ -320,6 +337,7 @@ pub fn main() {
         Arc::clone(&monitor),
         Arc::clone(&shaper),
         Arc::clone(&state_store),
+        Arc::clone(&stats_store),
         Arc::clone(&running),
     ) {
         eprintln!("nnshaperd unix server error: {err}");
@@ -350,6 +368,7 @@ pub fn main() {
     if let Some(handle) = nettop_handle {
         let _ = handle.join();
     }
+    stats_store.flush_now();
 
     // 4. Only now flush the pf anchor, delete pipes and release the pf token.
     if let Ok(mut eng) = shaper.lock() {

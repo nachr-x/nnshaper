@@ -316,6 +316,7 @@ fn initial_empty_payload() -> SnapshotPayload {
 struct TrayMenuHandles {
     toggle_panel: MenuItem<tauri::Wry>,
     toggle_pill: MenuItem<tauri::Wry>,
+    open_stats: MenuItem<tauri::Wry>,
     open_settings: MenuItem<tauri::Wry>,
     quit: MenuItem<tauri::Wry>,
 }
@@ -324,7 +325,13 @@ fn tray_labels(
     is_zh: bool,
     panel_visible: bool,
     show_pill: bool,
-) -> (&'static str, &'static str, &'static str, &'static str) {
+) -> (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+) {
     let toggle_panel_label = match (is_zh, panel_visible) {
         (true, true) => "隐藏主面板",
         (true, false) => "显示主面板",
@@ -337,13 +344,24 @@ fn tray_labels(
         (false, true) => "Hide Speed Pill",
         (false, false) => "Show Speed Pill",
     };
+    let stats_label = if is_zh {
+        "流量统计..."
+    } else {
+        "Traffic Statistics..."
+    };
     let settings_label = if is_zh { "设置..." } else { "Settings..." };
     let quit_label = if is_zh {
         "退出 nnShaper"
     } else {
         "Quit nnShaper"
     };
-    (toggle_panel_label, toggle_pill_label, settings_label, quit_label)
+    (
+        toggle_panel_label,
+        toggle_pill_label,
+        stats_label,
+        settings_label,
+        quit_label,
+    )
 }
 
 fn build_tray_menu(
@@ -353,19 +371,20 @@ fn build_tray_menu(
     show_pill: bool,
 ) -> tauri::Result<(tauri::menu::Menu<tauri::Wry>, TrayMenuHandles)> {
     let is_zh = system::is_zh_language(lang_pref);
-    let (toggle_panel_label, toggle_pill_label, settings_label, quit_label) =
+    let (toggle_panel_label, toggle_pill_label, stats_label, settings_label, quit_label) =
         tray_labels(is_zh, panel_visible, show_pill);
 
     let item_toggle =
         MenuItemBuilder::with_id("toggle_panel", toggle_panel_label).build(app)?;
     let item_pill =
         MenuItemBuilder::with_id("toggle_pill", toggle_pill_label).build(app)?;
+    let item_stats = MenuItemBuilder::with_id("open_stats", stats_label).build(app)?;
     let item_settings =
         MenuItemBuilder::with_id("open_settings", settings_label).build(app)?;
     let item_quit = MenuItemBuilder::with_id("quit", quit_label).build(app)?;
 
     let menu = MenuBuilder::new(app)
-        .items(&[&item_toggle, &item_pill, &item_settings])
+        .items(&[&item_toggle, &item_pill, &item_stats, &item_settings])
         .separator()
         .item(&item_quit)
         .build()?;
@@ -373,6 +392,7 @@ fn build_tray_menu(
     let handles = TrayMenuHandles {
         toggle_panel: item_toggle,
         toggle_pill: item_pill,
+        open_stats: item_stats,
         open_settings: item_settings,
         quit: item_quit,
     };
@@ -386,6 +406,17 @@ pub(crate) fn apply_settings_window_title(app: &tauri::AppHandle, lang_pref: &st
             "nnShaper 设置"
         } else {
             "nnShaper Settings"
+        };
+        let _ = win.set_title(title);
+    }
+}
+
+pub(crate) fn apply_stats_window_title(app: &tauri::AppHandle, lang_pref: &str) {
+    if let Some(win) = app.get_webview_window("stats") {
+        let title = if system::is_zh_language(lang_pref) {
+            "nnShaper 流量统计"
+        } else {
+            "nnShaper Traffic Statistics"
         };
         let _ = win.set_title(title);
     }
@@ -408,10 +439,11 @@ pub(crate) fn refresh_tray_menu_with_panel(
             .and_then(|p| p.is_visible().ok())
             .unwrap_or(false)
     });
-    let (toggle_panel_label, toggle_pill_label, settings_label, quit_label) =
+    let (toggle_panel_label, toggle_pill_label, stats_label, settings_label, quit_label) =
         tray_labels(system::is_zh_language(&lang_pref), panel_visible, show_pill);
     let _ = handles.toggle_panel.set_text(toggle_panel_label);
     let _ = handles.toggle_pill.set_text(toggle_pill_label);
+    let _ = handles.open_stats.set_text(stats_label);
     let _ = handles.open_settings.set_text(settings_label);
     let _ = handles.quit.set_text(quit_label);
 }
@@ -423,6 +455,7 @@ pub(crate) fn refresh_tray_menu(app: &tauri::AppHandle) {
 pub(crate) fn refresh_localized_native_ui(app: &tauri::AppHandle, lang_pref: &str) {
     refresh_tray_menu(app);
     apply_settings_window_title(app, lang_pref);
+    apply_stats_window_title(app, lang_pref);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -508,6 +541,7 @@ pub fn run() {
             )?;
             app.manage(tray_handles);
             apply_settings_window_title(app.handle(), &loaded_settings.language);
+            apply_stats_window_title(app.handle(), &loaded_settings.language);
 
             let icon = app
                 .default_window_icon()
@@ -533,6 +567,9 @@ pub fn run() {
                         sync_pill_visibility(app_handle, &updated);
                         refresh_tray_menu(app_handle);
                         let _ = app_handle.emit("nnshaper:settings", &updated);
+                    }
+                    "open_stats" => {
+                        commands::open_stats_window(app_handle.clone());
                     }
                     "open_settings" => {
                         if let Some(win) = app_handle.get_webview_window("settings") {
@@ -633,6 +670,11 @@ pub fn run() {
                 api.prevent_close();
                 let _ = window.hide();
             }
+            ("stats", WindowEvent::CloseRequested { api, .. }) => {
+                api.prevent_close();
+                let _ = window.hide();
+                let _ = window.app_handle().emit("nnshaper:stats-closed", ());
+            }
             ("popover", WindowEvent::CloseRequested { api, .. }) => {
                 api.prevent_close();
                 let _ = window.hide();
@@ -659,6 +701,10 @@ pub fn run() {
             commands::toggle_popover_near_pill,
             commands::toggle_popover_from_tray,
             commands::open_settings_window,
+            commands::open_stats_window,
+            commands::get_traffic_stats,
+            commands::clear_traffic_history,
+            commands::write_csv_file,
             commands::install_daemon,
             commands::uninstall_daemon,
             commands::quit_app,
@@ -680,19 +726,19 @@ mod tests {
     fn tray_labels_reflect_language_and_visibility() {
         assert_eq!(
             tray_labels(true, false, false),
-            ("显示主面板", "显示悬浮网速条", "设置...", "退出 nnShaper")
+            ("显示主面板", "显示悬浮网速条", "流量统计...", "设置...", "退出 nnShaper")
         );
         assert_eq!(
             tray_labels(true, true, true),
-            ("隐藏主面板", "隐藏悬浮网速条", "设置...", "退出 nnShaper")
+            ("隐藏主面板", "隐藏悬浮网速条", "流量统计...", "设置...", "退出 nnShaper")
         );
         assert_eq!(
             tray_labels(false, false, false),
-            ("Show Panel", "Show Speed Pill", "Settings...", "Quit nnShaper")
+            ("Show Panel", "Show Speed Pill", "Traffic Statistics...", "Settings...", "Quit nnShaper")
         );
         assert_eq!(
             tray_labels(false, true, true),
-            ("Hide Panel", "Hide Speed Pill", "Settings...", "Quit nnShaper")
+            ("Hide Panel", "Hide Speed Pill", "Traffic Statistics...", "Settings...", "Quit nnShaper")
         );
     }
 }

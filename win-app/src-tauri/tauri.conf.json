@@ -49,6 +49,18 @@
         "resizable": false,
         "visible": false,
         "center": true
+      },
+      {
+        "label": "stats",
+        "title": "nnShaper Traffic Statistics",
+        "url": "index.html?view=stats",
+        "width": 780,
+        "height": 580,
+        "minWidth": 680,
+        "minHeight": 500,
+        "resizable": true,
+        "visible": false,
+        "center": true
       }
     ],
     "security": {

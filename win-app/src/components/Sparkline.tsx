@@ -9,10 +9,10 @@ interface SparklineProps {
 
 export const Sparkline: React.FC<SparklineProps> = ({ history, lang }) => {
   const width = 332;
-  const height = 66;
+  const height = 48;
   const pts = history.length > 0 ? history : [{ rx_bps: 0, tx_bps: 0 }];
   const maxVal = Math.max(
-    1024,
+    10_240,
     ...pts.map((p) => Math.max(p.rx_bps, p.tx_bps))
   );
 
@@ -21,7 +21,7 @@ export const Sparkline: React.FC<SparklineProps> = ({ history, lang }) => {
     return pts
       .map((p, i) => {
         const x = i * step;
-        const y = height - 4 - (getter(p) / maxVal) * (height - 10);
+        const y = height - 2 - (getter(p) / maxVal) * (height - 6);
         return `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
       })
       .join(" ");
@@ -30,6 +30,7 @@ export const Sparkline: React.FC<SparklineProps> = ({ history, lang }) => {
   const rxLine = buildPath((p) => p.rx_bps);
   const txLine = buildPath((p) => p.tx_bps);
   const rxArea = `${rxLine} L${width},${height} L0,${height} Z`;
+  const txArea = `${txLine} L${width},${height} L0,${height} Z`;
 
   return (
     <div>
@@ -50,38 +51,45 @@ export const Sparkline: React.FC<SparklineProps> = ({ history, lang }) => {
             <stop offset="0%" stopColor="var(--electric-blue)" stopOpacity="0.32" />
             <stop offset="100%" stopColor="var(--electric-blue)" stopOpacity="0.02" />
           </linearGradient>
+          <linearGradient id="nnTxGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--emerald-green)" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="var(--emerald-green)" stopOpacity="0.02" />
+          </linearGradient>
         </defs>
         <line
           x1="0"
-          y1={height * 0.28}
+          y1={height * 0.33}
           x2={width}
-          y2={height * 0.28}
+          y2={height * 0.33}
           stroke="var(--outline-variant)"
-          strokeDasharray="3 3"
-          strokeWidth="1"
+          strokeDasharray="2 3"
+          strokeWidth="0.75"
         />
         <line
           x1="0"
-          y1={height * 0.62}
+          y1={height * 0.66}
           x2={width}
-          y2={height * 0.62}
+          y2={height * 0.66}
           stroke="var(--outline-variant)"
-          strokeDasharray="3 3"
-          strokeWidth="1"
+          strokeDasharray="2 3"
+          strokeWidth="0.75"
         />
         <path d={rxArea} fill="url(#nnRxGrad)" />
-        <path
-          d={txLine}
-          fill="none"
-          stroke="var(--emerald-green)"
-          strokeWidth="1.6"
-          strokeLinejoin="round"
-        />
         <path
           d={rxLine}
           fill="none"
           stroke="var(--electric-blue)"
-          strokeWidth="1.8"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path d={txArea} fill="url(#nnTxGrad)" />
+        <path
+          d={txLine}
+          fill="none"
+          stroke="var(--emerald-green)"
+          strokeWidth="1.4"
+          strokeLinecap="round"
           strokeLinejoin="round"
         />
       </svg>

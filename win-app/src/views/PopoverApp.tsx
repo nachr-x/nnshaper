@@ -291,6 +291,18 @@ export const PopoverApp: React.FC = () => {
 
           <button
             className="icon-btn"
+            title={strings.openStatsHelp(lang)}
+            onClick={() => invoke("open_stats_window")}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="18" y1="20" x2="18" y2="10" />
+              <line x1="12" y1="20" x2="12" y2="4" />
+              <line x1="6" y1="20" x2="6" y2="14" />
+            </svg>
+          </button>
+
+          <button
+            className="icon-btn"
             title={strings.settingsHelp(lang)}
             onClick={() => invoke("open_settings_window")}
           >
@@ -344,12 +356,28 @@ export const PopoverApp: React.FC = () => {
             </button>
           ))}
         </div>
-        <input
-          className="search-box"
-          placeholder={strings.searchPlaceholder(lang)}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+        <div className="search-wrap">
+          <svg
+            className="search-icon"
+            width="11"
+            height="11"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <circle cx="11" cy="11" r="7" />
+            <line x1="20" y1="20" x2="16.2" y2="16.2" />
+          </svg>
+          <input
+            className="search-input"
+            placeholder={strings.searchPlaceholder(lang)}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
         <button
           className="icon-btn"
           style={{
@@ -415,10 +443,14 @@ export const PopoverApp: React.FC = () => {
 
       {/* Footer */}
       <div className="popover-footer">
-        <span className="mono">
+        <button
+          className="footer-session-btn mono"
+          title={strings.openStatsHelp(lang)}
+          onClick={() => invoke("open_stats_window")}
+        >
           {strings.sessionPrefix(lang)} ↓{formatBytesTotal(snapshot.session_rx_bytes)} ↑
           {formatBytesTotal(snapshot.session_tx_bytes)}
-        </span>
+        </button>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           {hasAnyRule && shaperAvailable && (
             <button

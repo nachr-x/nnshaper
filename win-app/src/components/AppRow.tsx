@@ -86,9 +86,9 @@ export const AppRow: React.FC<AppRowProps> = ({
 
   const limitBadge = (() => {
     const parts: string[] = [];
-    if (dlLimit != null) parts.push(`↓${formatLimitBadgeRate(dlLimit, speedUnit)}`);
-    if (ulLimit != null) parts.push(`↑${formatLimitBadgeRate(ulLimit, speedUnit)}`);
-    return parts.length > 0 ? parts.join(" ") : null;
+    if (dlLimit != null) parts.push(`↓ ${formatLimitBadgeRate(dlLimit, speedUnit)}`);
+    if (ulLimit != null) parts.push(`↑ ${formatLimitBadgeRate(ulLimit, speedUnit)}`);
+    return parts.length > 0 ? parts.join(" · ") : null;
   })();
 
   const renderLimitSection = (dir: LimitDirection) => {

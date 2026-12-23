@@ -14,12 +14,14 @@ use crate::monitor::MonitorState;
 use crate::process;
 use crate::protocol::{AppRule, Request, Response};
 use crate::shaper::ShaperEngine;
+use crate::stats::StatsStore;
 
 pub fn run_unix_server(
     socket_path: &str,
     monitor: Arc<Mutex<MonitorState>>,
     shaper: Arc<Mutex<ShaperEngine>>,
     state_store: Arc<StateStore>,
+    stats_store: Arc<StatsStore>,
     running: Arc<AtomicBool>,
 ) -> std::io::Result<()> {
     let path = Path::new(socket_path);
@@ -44,8 +46,9 @@ pub fn run_unix_server(
                 let mon = Arc::clone(&monitor);
                 let shp = Arc::clone(&shaper);
                 let store = Arc::clone(&state_store);
+                let stats = Arc::clone(&stats_store);
                 std::thread::spawn(move || {
-                    handle_client(stream, mon, shp, store);
+                    handle_client(stream, mon, shp, store, stats);
                 });
             }
             Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
@@ -66,6 +69,7 @@ fn handle_client(
     monitor: Arc<Mutex<MonitorState>>,
     shaper: Arc<Mutex<ShaperEngine>>,
     state_store: Arc<StateStore>,
+    stats_store: Arc<StatsStore>,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
@@ -86,7 +90,7 @@ fn handle_client(
                     continue;
                 }
                 let resp = match serde_json::from_str::<Request>(trimmed) {
-                    Ok(req) => dispatch_request(req, &monitor, &shaper, &state_store),
+                    Ok(req) => dispatch_request(req, &monitor, &shaper, &state_store, &stats_store),
                     Err(e) => Response::err(format!("invalid json: {e}")),
                 };
                 if let Ok(json) = serde_json::to_string(&resp) {
@@ -158,6 +162,7 @@ fn dispatch_request(
     monitor: &Arc<Mutex<MonitorState>>,
     shaper: &Arc<Mutex<ShaperEngine>>,
     state_store: &Arc<StateStore>,
+    stats_store: &Arc<StatsStore>,
 ) -> Response {
     match req {
         Request::Ping => {
@@ -172,6 +177,7 @@ fn dispatch_request(
                 shaper_available: Some(available),
                 enabled: Some(enabled),
                 snapshot: None,
+                stats: None,
             }
         }
         Request::GetSnapshot => {
@@ -189,6 +195,7 @@ fn dispatch_request(
                 shaper_available: None,
                 enabled: None,
                 snapshot: Some(snap),
+                stats: None,
             }
         }
         Request::SetRule {
@@ -237,6 +244,20 @@ fn dispatch_request(
                 Response::ok_simple()
             } else {
                 Response::err("failed to update enabled state")
+            }
+        }
+        Request::GetTrafficStats {
+            range,
+            app_key,
+            top_n,
+        } => match stats_store.query_stats(range, app_key.as_deref(), top_n) {
+            Ok(stats) => Response::ok_stats(stats),
+            Err(err) => Response::err(err),
+        },
+        Request::ClearTrafficHistory { app_key } => {
+            match stats_store.clear_history(app_key.as_deref()) {
+                Ok(()) => Response::ok_simple(),
+                Err(err) => Response::err(err),
             }
         }
     }

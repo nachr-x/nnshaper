@@ -4,6 +4,7 @@ import SwiftUI
 struct PopoverView: View {
     @ObservedObject var store: AppStore
     var onAddApp: () -> Void
+    var onOpenStats: () -> Void
     var onOpenSettings: () -> Void
     var onQuit: () -> Void
 
@@ -126,6 +127,17 @@ struct PopoverView: View {
                 }
                 .buttonStyle(.plain)
                 .help(store.isPopoverPinned ? L10n.helpUnpinPanel(store.lang) : L10n.helpPinPanel(store.lang))
+
+                // Traffic Statistics Window
+                Button(action: onOpenStats) {
+                    Image(systemName: "chart.bar")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundColor(Theme.onSurfaceVariant)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.helpOpenStats(store.lang))
 
                 // Settings Gear
                 Button(action: onOpenSettings) {
@@ -395,11 +407,15 @@ struct PopoverView: View {
 
     private var footerBar: some View {
         HStack {
-            Text("\(L10n.sessionPrefix(store.lang)) ↓ \(SpeedFormatter.formatBytes(store.snapshot.sessionRxBytes))  ↑ \(SpeedFormatter.formatBytes(store.snapshot.sessionTxBytes))")
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .monospacedDigit()
-                .lineLimit(1)
-                .foregroundColor(Theme.onSurfaceVariant)
+            Button(action: onOpenStats) {
+                Text("\(L10n.sessionPrefix(store.lang)) ↓ \(SpeedFormatter.formatBytes(store.snapshot.sessionRxBytes))  ↑ \(SpeedFormatter.formatBytes(store.snapshot.sessionTxBytes))")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .foregroundColor(Theme.onSurfaceVariant)
+            }
+            .buttonStyle(.plain)
+            .help(L10n.helpOpenStats(store.lang))
 
             Spacer()
 

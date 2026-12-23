@@ -80,6 +80,50 @@ pub struct SnapshotPayload {
     pub snapshot: DaemonSnapshot,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum StatsRange {
+    Today,
+    Days7,
+    Days30,
+    ThisMonth,
+    Months12,
+    AllTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrafficBucket {
+    pub label: String,
+    pub bucket_key: String,
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppStatsEntry {
+    pub app_id: String,
+    pub app_key: String,
+    pub name: String,
+    pub bundle_path: Option<String>,
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
+    pub last_seen_unix_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrafficStatsResponse {
+    pub range: StatsRange,
+    pub granularity: String,
+    pub selected_app_key: Option<String>,
+    pub selected_app_name: Option<String>,
+    pub total_rx_bytes: u64,
+    pub total_tx_bytes: u64,
+    pub apps_total_rx_bytes: u64,
+    pub apps_total_tx_bytes: u64,
+    pub buckets: Vec<TrafficBucket>,
+    pub apps: Vec<AppStatsEntry>,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Request {
@@ -94,6 +138,17 @@ pub enum Request {
     ResetAll,
     SetEnabled {
         enabled: bool,
+    },
+    GetTrafficStats {
+        range: StatsRange,
+        #[serde(default)]
+        app_key: Option<String>,
+        #[serde(default)]
+        top_n: Option<usize>,
+    },
+    ClearTrafficHistory {
+        #[serde(default)]
+        app_key: Option<String>,
     },
 }
 
@@ -110,6 +165,8 @@ pub struct Response {
     pub enabled: Option<bool>,
     #[serde(default)]
     pub snapshot: Option<DaemonSnapshot>,
+    #[serde(default)]
+    pub stats: Option<TrafficStatsResponse>,
 }
 
 #[cfg(target_os = "windows")]
@@ -257,6 +314,34 @@ pub fn set_enabled(enabled: bool) -> Result<(), String> {
         Ok(())
     } else {
         Err(resp.error.unwrap_or_else(|| "set_enabled failed".to_string()))
+    }
+}
+
+pub fn get_traffic_stats(
+    range: StatsRange,
+    app_key: Option<String>,
+    top_n: Option<usize>,
+) -> Result<TrafficStatsResponse, String> {
+    let resp = send_request(&Request::GetTrafficStats {
+        range,
+        app_key,
+        top_n,
+    })?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "get_traffic_stats failed".to_string()));
+    }
+    resp.stats
+        .ok_or_else(|| "missing stats in response".to_string())
+}
+
+pub fn clear_traffic_history(app_key: Option<String>) -> Result<(), String> {
+    let resp = send_request(&Request::ClearTrafficHistory { app_key })?;
+    if resp.ok {
+        Ok(())
+    } else {
+        Err(resp
+            .error
+            .unwrap_or_else(|| "clear_traffic_history failed".to_string()))
     }
 }
 

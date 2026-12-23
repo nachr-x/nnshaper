@@ -301,7 +301,7 @@ struct AppRowView: View {
                     }
                 }
             }
-            .tint(previewLimit == nil ? defaultAccent : Theme.amberThrottle)
+            .tint(defaultAccent)
 
             HStack(spacing: 4) {
                 ForEach(ThrottleScale.presetOptions(for: speedUnit)) { preset in

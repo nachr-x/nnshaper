@@ -253,7 +253,7 @@ enum L10n {
     }
 
     static func presetHint(_ lang: ResolvedLanguage) -> String {
-        t("Set a limit or block below to save", "在下方设置限速或拦截以保存", lang)
+        t("Set a speed limit or block access", "设置限速或禁止联网", lang)
     }
 
     static func downloadLimit(_ lang: ResolvedLanguage) -> String {
@@ -426,5 +426,143 @@ enum L10n {
 
     static func canceledOrFailed(_ lang: ResolvedLanguage) -> String {
         t("Canceled or failed", "已取消或执行失败", lang)
+    }
+
+    // MARK: - Traffic Statistics Window
+
+    static func statsWindowTitle(_ lang: ResolvedLanguage) -> String {
+        t("nnShaper Traffic Statistics", "nnShaper 流量统计", lang)
+    }
+
+    static func helpOpenStats(_ lang: ResolvedLanguage) -> String {
+        t("Open Traffic Statistics", "打开流量统计", lang)
+    }
+
+    static func statsRangeToday(_ lang: ResolvedLanguage) -> String {
+        t("Today", "今天", lang)
+    }
+
+    static func statsRangeDays7(_ lang: ResolvedLanguage) -> String {
+        t("7D", "7天", lang)
+    }
+
+    static func statsRangeDays30(_ lang: ResolvedLanguage) -> String {
+        t("30D", "30天", lang)
+    }
+
+    static func statsRangeThisMonth(_ lang: ResolvedLanguage) -> String {
+        t("Month", "本月", lang)
+    }
+
+    static func statsRangeMonths12(_ lang: ResolvedLanguage) -> String {
+        t("12M", "近1年", lang)
+    }
+
+    static func statsRangeAllTime(_ lang: ResolvedLanguage) -> String {
+        t("All", "全部", lang)
+    }
+
+    static func statsExportCsv(_ lang: ResolvedLanguage) -> String {
+        t("Export CSV", "导出 CSV", lang)
+    }
+
+    static func statsExportSuccess(_ lang: ResolvedLanguage) -> String {
+        t("CSV exported", "已导出 CSV", lang)
+    }
+
+    static func statsExportFailed(_ lang: ResolvedLanguage) -> String {
+        t("Failed to export CSV", "导出 CSV 失败", lang)
+    }
+
+    static func statsTotalTraffic(_ lang: ResolvedLanguage) -> String {
+        t("Total Traffic", "总流量", lang)
+    }
+
+    static func statsTrendTitle(_ lang: ResolvedLanguage) -> String {
+        t("Traffic Trend", "流量趋势", lang)
+    }
+
+    static func statsAllApps(_ lang: ResolvedLanguage) -> String {
+        t("All Apps", "全部应用", lang)
+    }
+
+    static func statsAppsHeading(_ count: Int, _ lang: ResolvedLanguage) -> String {
+        t("Applications (\(count))", "应用排行 (\(count))", lang)
+    }
+
+    static func statsColApp(_ lang: ResolvedLanguage) -> String {
+        t("App", "应用", lang)
+    }
+
+    static func statsColShare(_ lang: ResolvedLanguage) -> String {
+        t("Share", "占比", lang)
+    }
+
+    static func statsSortTotal(_ lang: ResolvedLanguage) -> String {
+        t("Total", "合计", lang)
+    }
+
+    static func statsOtherProcesses(_ lang: ResolvedLanguage) -> String {
+        t("Other Processes", "其他进程", lang)
+    }
+
+    static func statsSearchPlaceholder(_ lang: ResolvedLanguage) -> String {
+        t("Filter apps...", "搜索应用...", lang)
+    }
+
+    static func statsRefresh(_ lang: ResolvedLanguage) -> String {
+        t("Refresh", "刷新", lang)
+    }
+
+    static func statsClearHistory(_ lang: ResolvedLanguage) -> String {
+        t("Clear History", "清除历史", lang)
+    }
+
+    static func statsClearConfirmMessage(_ lang: ResolvedLanguage) -> String {
+        t("Clear all recorded traffic history?", "确定清空所有历史流量记录吗？", lang)
+    }
+
+    static func statsClearConfirmAppMessage(_ name: String, _ lang: ResolvedLanguage) -> String {
+        t("Clear recorded traffic history for \(name)?", "确定清除 \(name) 的历史流量记录吗？", lang)
+    }
+
+    static func confirm(_ lang: ResolvedLanguage) -> String {
+        t("Confirm", "确认清除", lang)
+    }
+
+    static func cancel(_ lang: ResolvedLanguage) -> String {
+        t("Cancel", "取消", lang)
+    }
+
+    static func statsNoData(_ lang: ResolvedLanguage) -> String {
+        t("No traffic history recorded for this period yet.", "该时间段暂无流量记录。", lang)
+    }
+
+    static func statsDaemonRequiredTitle(_ lang: ResolvedLanguage) -> String {
+        t("Background Service Required", "需要启用后台服务", lang)
+    }
+
+    static func statsDaemonRequiredDesc(_ lang: ResolvedLanguage) -> String {
+        t(
+            "Install and start nnshaperd in Settings to record persistent per-app traffic history.",
+            "请在设置中安装并启动 nnshaperd 服务，以开启跨会话按应用流量历史统计。",
+            lang
+        )
+    }
+
+    static func statsOpenSettings(_ lang: ResolvedLanguage) -> String {
+        t("Open Settings", "打开设置", lang)
+    }
+
+    static func statsDrillDownHint(_ lang: ResolvedLanguage) -> String {
+        t("Click an app to view its trend", "点击应用可查看独立趋势", lang)
+    }
+
+    static func statsResetView(_ lang: ResolvedLanguage) -> String {
+        t("Show All", "返回全部", lang)
+    }
+
+    static func statsLoadError(_ lang: ResolvedLanguage) -> String {
+        t("Failed to load traffic statistics.", "读取流量统计失败。", lang)
     }
 }

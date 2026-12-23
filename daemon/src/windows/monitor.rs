@@ -26,6 +26,7 @@ use windows::Win32::System::Diagnostics::Etw::{
 use crate::process::{self, app_id_key, AppIdentity};
 use crate::protocol::{AppTrafficEntry, DaemonSnapshot, SpeedPoint};
 use crate::shaper::ShaperEngine;
+use crate::stats::StatsStore;
 
 const HISTORY_LEN: usize = 60;
 const STALE_APP_TTL_MS: u64 = 15_000;
@@ -336,10 +337,20 @@ pub struct MonitorState {
     pub history: VecDeque<SpeedPoint>,
     /// app_id_key -> AppCounters
     apps: HashMap<String, AppCounters>,
+    stats: Option<Arc<StatsStore>>,
 }
 
 impl MonitorState {
+    #[allow(dead_code)]
     pub fn new() -> Self {
+        Self::new_inner(None)
+    }
+
+    pub fn with_stats(stats: Arc<StatsStore>) -> Self {
+        Self::new_inner(Some(stats))
+    }
+
+    fn new_inner(stats: Option<Arc<StatsStore>>) -> Self {
         let mut history = VecDeque::with_capacity(HISTORY_LEN);
         for _ in 0..HISTORY_LEN {
             history.push_back(SpeedPoint {
@@ -356,6 +367,7 @@ impl MonitorState {
             session_tx_bytes: 0,
             history,
             apps: HashMap::new(),
+            stats,
         }
     }
 
@@ -371,6 +383,11 @@ impl MonitorState {
         self.global_tx_bps = gtx_bps;
         self.session_rx_bytes = self.session_rx_bytes.saturating_add(grx_bps);
         self.session_tx_bytes = self.session_tx_bytes.saturating_add(gtx_bps);
+        if grx_bps > 0 || gtx_bps > 0 {
+            if let Some(ref stats) = self.stats {
+                stats.record_global(grx_bps, gtx_bps);
+            }
+        }
 
         if self.history.len() >= HISTORY_LEN {
             self.history.pop_front();
@@ -389,6 +406,11 @@ impl MonitorState {
         }
 
         for (key, (ident, drx, dtx, pids)) in deltas {
+            if drx > 0 || dtx > 0 {
+                if let Some(ref stats) = self.stats {
+                    stats.record_app(&ident, drx, dtx, now_ms);
+                }
+            }
             let entry = self.apps.entry(key).or_insert_with(|| AppCounters {
                 identity: ident.clone(),
                 rx_bps: 0,
@@ -525,6 +547,7 @@ impl MonitorState {
 pub fn spawn_interface_sampler(
     monitor: Arc<Mutex<MonitorState>>,
     shaper: Arc<Mutex<ShaperEngine>>,
+    stats_store: Arc<StatsStore>,
     running: Arc<AtomicBool>,
     etw_session_name: Option<String>,
 ) -> JoinHandle<()> {
@@ -566,6 +589,7 @@ pub fn spawn_interface_sampler(
             if let Ok(mut shp) = shaper.lock() {
                 shp.refresh_port_counts();
             }
+            stats_store.maybe_flush();
         }
     })
 }

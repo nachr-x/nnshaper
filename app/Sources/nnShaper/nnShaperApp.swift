@@ -15,11 +15,13 @@ enum NNShaperLauncher {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
     private let store = AppStore()
+    private let statsStore = StatsStore()
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
     private var settingsWindow: NSWindow?
+    private var statsWindow: NSWindow?
     private var eventMonitor: Any?
     private var isPresentingOpenPanel = false
     private var statusCancellables: Set<AnyCancellable> = []
@@ -54,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func updateLocalizedChrome(lang: ResolvedLanguage) {
         setupMainMenu(lang: lang)
         settingsWindow?.title = L10n.settingsWindowTitle(lang)
+        statsWindow?.title = L10n.statsWindowTitle(lang)
     }
 
     private func setupMainMenu(lang: ResolvedLanguage) {
@@ -149,6 +152,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             store: store,
             onAddApp: { [weak self] in
                 self?.presentAddAppPanel()
+            },
+            onOpenStats: { [weak self] in
+                self?.closePopover()
+                self?.openStatsWindow()
             },
             onOpenSettings: { [weak self] in
                 self?.closePopover()
@@ -315,5 +322,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow = win
+    }
+
+    private func openStatsWindow() {
+        if let win = statsWindow {
+            win.title = L10n.statsWindowTitle(store.lang)
+            win.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            statsStore.startAutoRefresh()
+            return
+        }
+
+        let controller = NSHostingController(
+            rootView: StatsWindowView(
+                statsStore: statsStore,
+                appStore: store,
+                onOpenSettings: { [weak self] in
+                    self?.openSettingsWindow()
+                }
+            )
+        )
+        let win = NSWindow(contentViewController: controller)
+        win.title = L10n.statsWindowTitle(store.lang)
+        win.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        win.minSize = NSSize(width: 680, height: 500)
+        win.setContentSize(NSSize(width: 760, height: 580))
+        win.isReleasedWhenClosed = false
+        win.delegate = self
+        win.center()
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        statsWindow = win
+        statsStore.startAutoRefresh()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if let win = notification.object as? NSWindow, win === statsWindow {
+            statsStore.stopAutoRefresh()
+        }
     }
 }

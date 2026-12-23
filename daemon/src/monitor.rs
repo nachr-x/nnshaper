@@ -11,6 +11,7 @@ use crate::ffi::{self, NtstatFlowDesc, NtstatHandler, NtstatStream};
 use crate::process::{self, AppIdentity};
 use crate::protocol::{AppTrafficEntry, DaemonSnapshot, SpeedPoint};
 use crate::shaper::{AppSyncInput, ShaperEngine};
+use crate::stats::StatsStore;
 
 const HISTORY_LEN: usize = 60;
 const STALE_APP_TTL: Duration = Duration::from_secs(15);
@@ -121,10 +122,20 @@ pub struct MonitorState {
     pid_flow_refcounts: HashMap<i32, usize>,
     pending_ntstat_deltas: HashMap<String, (AppIdentity, u64, u64, Vec<i32>)>,
     storm_trackers: HashMap<String, RetryStormTracker>,
+    stats: Option<Arc<StatsStore>>,
 }
 
 impl MonitorState {
+    #[allow(dead_code)]
     pub fn new() -> Self {
+        Self::new_inner(None)
+    }
+
+    pub fn with_stats(stats: Arc<StatsStore>) -> Self {
+        Self::new_inner(Some(stats))
+    }
+
+    fn new_inner(stats: Option<Arc<StatsStore>>) -> Self {
         let mut history = VecDeque::with_capacity(HISTORY_LEN);
         for _ in 0..HISTORY_LEN {
             history.push_back(SpeedPoint {
@@ -150,6 +161,7 @@ impl MonitorState {
             pid_flow_refcounts: HashMap::new(),
             pending_ntstat_deltas: HashMap::new(),
             storm_trackers: HashMap::new(),
+            stats,
         }
     }
 
@@ -445,6 +457,11 @@ impl MonitorState {
         self.global_tx_bps = tx_bps;
         self.session_rx_bytes = self.session_rx_bytes.saturating_add(d_rx);
         self.session_tx_bytes = self.session_tx_bytes.saturating_add(d_tx);
+        if d_rx > 0 || d_tx > 0 {
+            if let Some(ref stats) = self.stats {
+                stats.record_global(d_rx, d_tx);
+            }
+        }
         if self.history.len() >= HISTORY_LEN {
             self.history.pop_front();
         }
@@ -471,6 +488,11 @@ impl MonitorState {
         }
 
         for (app_id, (ident, rx, tx, pids)) in sample {
+            if rx > 0 || tx > 0 {
+                if let Some(ref stats) = self.stats {
+                    stats.record_app(&ident, rx, tx, now_ms);
+                }
+            }
             let rx_bps = ((rx as f64) * scale) as u64;
             let tx_bps = ((tx as f64) * scale) as u64;
             let entry = self.apps.entry(app_id).or_insert_with(|| AppCounters {
@@ -849,6 +871,7 @@ fn sleep_interruptible(total: Duration, running: &AtomicBool) -> bool {
 
 pub fn spawn_interface_sampler(
     monitor: Arc<Mutex<MonitorState>>,
+    stats_store: Arc<StatsStore>,
     running: Arc<AtomicBool>,
     ntstat_stream: Option<Weak<NtstatStream>>,
 ) -> std::thread::JoinHandle<()> {
@@ -901,6 +924,8 @@ pub fn spawn_interface_sampler(
                     guard.flush_ntstat_sample(dt);
                 }
             }
+
+            stats_store.maybe_flush();
 
             // Fallback mode only: poll full PID table every 2s when ntstat is unavailable.
             if !is_ntstat_mode {
