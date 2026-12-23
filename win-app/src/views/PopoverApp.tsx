@@ -6,11 +6,21 @@ import {
   AppFilterTab,
   AppTrafficEntry,
   InitialState,
+  LimitDirection,
   ResolvedExe,
   SnapshotPayload,
   UiSettings,
 } from "../types";
-import { formatBytesTotal, formatRate } from "../format";
+import {
+  bpsFromSlider,
+  formatBytesTotal,
+  formatLimitBadgeRate,
+  formatRate,
+  getBlockProtection,
+  parseCustomRateInput,
+  presetOptions,
+  sliderFromBps,
+} from "../format";
 import { resolveLanguage, strings } from "../i18n";
 import { Sparkline } from "../components/Sparkline";
 import { AppRow } from "../components/AppRow";
@@ -41,6 +51,7 @@ export const PopoverApp: React.FC = () => {
       shaper_available: false,
       history: Array.from({ length: 60 }, () => ({ rx_bps: 0, tx_bps: 0 })),
       apps: [],
+      global_rule: null,
     },
   });
   const [settings, setSettings] = useState<UiSettings>(DEFAULT_SETTINGS);
@@ -48,6 +59,19 @@ export const PopoverApp: React.FC = () => {
   const [tab, setTab] = useState<AppFilterTab>("active");
   const [query, setQuery] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [globalExpanded, setGlobalExpanded] = useState(false);
+  const [globalDraftDl, setGlobalDraftDl] = useState<number | null>(null);
+  const [globalDraftUl, setGlobalDraftUl] = useState<number | null>(null);
+  const globalSliderDirtyRef = useRef<{ download: boolean; upload: boolean }>({
+    download: false,
+    upload: false,
+  });
+  const [globalEditingDir, setGlobalEditingDir] = useState<LimitDirection | null>(null);
+  const [globalCustomText, setGlobalCustomText] = useState("");
+  const [globalCustomError, setGlobalCustomError] = useState<
+    null | { kind: "invalid" } | { kind: "exceedsMax"; maxLabel: string }
+  >(null);
+  const [pendingBlockConfirmId, setPendingBlockConfirmId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [stagedApps, setStagedApps] = useState<AppTrafficEntry[]>([]);
   const frozenOrderRef = useRef<string[] | null>(null);
@@ -71,6 +95,25 @@ export const PopoverApp: React.FC = () => {
   const lang = resolveLanguage(settings.language);
   const { snapshot, daemon_connected } = payload;
   const shaperAvailable = daemon_connected && snapshot.shaper_available;
+
+  useEffect(() => {
+    setPendingBlockConfirmId((cur) => (cur && cur === expandedId ? cur : null));
+  }, [expandedId]);
+
+  useEffect(() => {
+    setPendingBlockConfirmId(null);
+  }, [tab]);
+
+  useEffect(() => {
+    setGlobalDraftDl(null);
+    setGlobalDraftUl(null);
+    globalSliderDirtyRef.current.download = false;
+    globalSliderDirtyRef.current.upload = false;
+    if (!globalExpanded) {
+      setGlobalEditingDir(null);
+      setGlobalCustomError(null);
+    }
+  }, [settings.speed_unit, globalExpanded]);
 
   // Prune staged apps once they receive a real rule in daemon snapshot.
   useEffect(() => {
@@ -142,8 +185,20 @@ export const PopoverApp: React.FC = () => {
     );
 
     if (tab === "blocked") {
-      setStagedApps([]);
+      const normalItems: ResolvedExe[] = [];
+      const criticalItems: ResolvedExe[] = [];
       for (const item of resolved) {
+        const prot = getBlockProtection(item.app_id);
+        if (prot === "self") continue;
+        const existing = existingById.get(item.app_id.toLowerCase());
+        if (prot === "critical" && !existing?.rule?.blocked) {
+          criticalItems.push(item);
+        } else {
+          normalItems.push(item);
+        }
+      }
+
+      for (const item of normalItems) {
         const existingRule = existingById.get(item.app_id.toLowerCase())?.rule ?? null;
         await invoke("set_rule", {
           appId: item.app_id,
@@ -152,7 +207,40 @@ export const PopoverApp: React.FC = () => {
           blocked: true,
         });
       }
-      setExpandedId(resolved.length === 1 ? resolved[0].app_id : null);
+
+      if (criticalItems.length > 0) {
+        const additions: AppTrafficEntry[] = [];
+        for (const item of criticalItems) {
+          const existing = existingById.get(item.app_id.toLowerCase());
+          if (existing) {
+            additions.push(existing);
+          } else {
+            additions.push({
+              app_id: item.app_id,
+              name: item.name,
+              bundle_path: item.bundle_path,
+              rx_bps: 0,
+              tx_bps: 0,
+              session_rx_bytes: 0,
+              session_tx_bytes: 0,
+              pids: [],
+              active_ports_count: 0,
+              rule: null,
+              last_active_unix_ms: 0,
+            });
+          }
+        }
+        setStagedApps((prev) => {
+          const keys = new Set(prev.map((p) => p.app_id.toLowerCase()));
+          return [...additions.filter((a) => !keys.has(a.app_id.toLowerCase())), ...prev];
+        });
+        setGlobalExpanded(false);
+        setExpandedId(criticalItems[0].app_id);
+        setPendingBlockConfirmId(criticalItems[0].app_id);
+      } else {
+        setStagedApps([]);
+        setExpandedId(normalItems.length === 1 ? normalItems[0].app_id : null);
+      }
       return;
     }
 
@@ -217,7 +305,192 @@ export const PopoverApp: React.FC = () => {
     }
   };
 
-  const hasAnyRule = snapshot.apps.some((a) => a.rule != null);
+  const globalDlLimit = snapshot.global_rule?.download_limit_bps ?? null;
+  const globalUlLimit = snapshot.global_rule?.upload_limit_bps ?? null;
+  const hasGlobalRule = globalDlLimit != null || globalUlLimit != null;
+  const globalLimitBadge = (() => {
+    const parts: string[] = [];
+    if (globalDlLimit != null) {
+      parts.push(`↓ ${formatLimitBadgeRate(globalDlLimit, settings.speed_unit)}`);
+    }
+    if (globalUlLimit != null) {
+      parts.push(`↑ ${formatLimitBadgeRate(globalUlLimit, settings.speed_unit)}`);
+    }
+    return parts.length > 0 ? parts.join(" · ") : null;
+  })();
+
+  const applyGlobalRule = async (dlBps: number | null, ulBps: number | null) => {
+    if (!shaperAvailable) {
+      invoke("open_settings_window");
+      return;
+    }
+    await invoke("set_global_rule", {
+      downloadLimitBps: dlBps,
+      uploadLimitBps: ulBps,
+    });
+  };
+
+  const renderGlobalLimitSection = (dir: LimitDirection) => {
+    const isDl = dir === "download";
+    const draftVal = isDl ? globalDraftDl : globalDraftUl;
+    const setDraftVal = isDl ? setGlobalDraftDl : setGlobalDraftUl;
+    const savedBps = isDl ? globalDlLimit : globalUlLimit;
+    const otherBps = isDl ? globalUlLimit : globalDlLimit;
+    const sliderVal = draftVal ?? sliderFromBps(savedBps, settings.speed_unit);
+    const displayBps =
+      draftVal !== null ? bpsFromSlider(draftVal, settings.speed_unit) : savedBps;
+    const isEditing = globalEditingDir === dir;
+
+    const commit = async (newBps: number | null) => {
+      try {
+        if (isDl) {
+          await applyGlobalRule(newBps, otherBps);
+        } else {
+          await applyGlobalRule(otherBps, newBps);
+        }
+      } finally {
+        setDraftVal(null);
+      }
+    };
+
+    const submitCustom = () => {
+      const res = parseCustomRateInput(globalCustomText, settings.speed_unit);
+      if (res.kind === "invalid") {
+        setGlobalCustomError({ kind: "invalid" });
+        return;
+      }
+      if (res.kind === "exceedsMax") {
+        setGlobalCustomError({ kind: "exceedsMax", maxLabel: res.maxLabel });
+        return;
+      }
+      setGlobalCustomError(null);
+      setGlobalEditingDir(null);
+      globalSliderDirtyRef.current[dir] = false;
+      setDraftVal(null);
+      void commit(res.kind === "valid" ? res.bps : null);
+    };
+
+    const inputBorderColor =
+      globalCustomError?.kind === "invalid"
+        ? "var(--coral-red)"
+        : globalCustomError?.kind === "exceedsMax"
+        ? "var(--amber-throttle)"
+        : "var(--electric-blue)";
+
+    const chipClass =
+      displayBps != null ? "throttled" : isDl ? "unlimited-dl" : "unlimited-ul";
+
+    return (
+      <div>
+        <div className="limit-header">
+          <span style={{ color: "var(--on-surface-variant)", fontWeight: 500 }}>
+            {isDl ? strings.downloadLimit(lang) : strings.uploadLimit(lang)}
+          </span>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            {isEditing ? (
+              <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                <input
+                  className="search-box mono"
+                  style={{
+                    width: 84,
+                    height: 22,
+                    borderColor: inputBorderColor,
+                  }}
+                  autoFocus
+                  value={globalCustomText}
+                  onChange={(e) => {
+                    setGlobalCustomText(e.target.value);
+                    setGlobalCustomError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") submitCustom();
+                    if (e.key === "Escape") {
+                      setGlobalCustomError(null);
+                      setGlobalEditingDir(null);
+                    }
+                  }}
+                  placeholder={settings.speed_unit === "MB/s" ? "e.g. 2MB" : "e.g. 10Mbps"}
+                />
+                <button
+                  className="inline-btn primary"
+                  style={{ padding: "2px 6px" }}
+                  onClick={submitCustom}
+                >
+                  OK
+                </button>
+              </div>
+            ) : (
+              <button
+                className={`rate-chip-btn mono ${chipClass}`}
+                disabled={!shaperAvailable}
+                onClick={() => {
+                  setGlobalEditingDir(dir);
+                  setGlobalCustomError(null);
+                  setGlobalCustomText(
+                    displayBps != null
+                      ? formatLimitBadgeRate(displayBps, settings.speed_unit)
+                      : ""
+                  );
+                }}
+              >
+                {displayBps != null
+                  ? formatLimitBadgeRate(displayBps, settings.speed_unit)
+                  : strings.unlimited(lang)}
+              </button>
+            )}
+          </div>
+        </div>
+        {isEditing && globalCustomError?.kind === "exceedsMax" && (
+          <div className="limit-warning">
+            <span>⚠</span>
+            <span>{strings.maxLimitWarning(globalCustomError.maxLabel, lang)}</span>
+          </div>
+        )}
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={0.01}
+          value={sliderVal}
+          disabled={!shaperAvailable}
+          className="rate-range"
+          style={{ accentColor: isDl ? "var(--electric-blue)" : "var(--emerald-green)" }}
+          onChange={(e) => {
+            globalSliderDirtyRef.current[dir] = true;
+            setDraftVal(parseFloat(e.target.value));
+          }}
+          onPointerUp={(e) => {
+            if (!globalSliderDirtyRef.current[dir]) return;
+            globalSliderDirtyRef.current[dir] = false;
+            void commit(bpsFromSlider(parseFloat(e.currentTarget.value), settings.speed_unit));
+          }}
+          onKeyUp={(e) => {
+            if (!globalSliderDirtyRef.current[dir]) return;
+            globalSliderDirtyRef.current[dir] = false;
+            void commit(bpsFromSlider(parseFloat(e.currentTarget.value), settings.speed_unit));
+          }}
+        />
+        <div className="preset-row">
+          {presetOptions(settings.speed_unit).map((opt) => (
+            <button
+              key={opt.label}
+              className={`preset-btn mono ${savedBps === opt.bps ? "active" : ""}`}
+              disabled={!shaperAvailable}
+              onClick={() => {
+                globalSliderDirtyRef.current[dir] = false;
+                setDraftVal(null);
+                void commit(opt.bps);
+              }}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  const hasAnyRule = hasGlobalRule || snapshot.apps.some((a) => a.rule != null);
 
   return (
     <div className="popover-root">
@@ -337,6 +610,87 @@ export const PopoverApp: React.FC = () => {
           </div>
         </div>
         <Sparkline history={snapshot.history} lang={lang} />
+        <div className="global-limit-divider" />
+        <button
+          className="global-limit-trigger"
+          title={strings.globalLimitHelp(lang)}
+          onClick={() => {
+            setGlobalExpanded((prev) => {
+              const next = !prev;
+              if (next) setExpandedId(null);
+              return next;
+            });
+          }}
+        >
+          <span className="global-limit-label">
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M12 14l4-4" />
+              <path d="M3.34 19a10 10 0 1 1 17.32 0" />
+            </svg>
+            <span>{strings.globalLimit(lang)}</span>
+          </span>
+          <span className="global-limit-right">
+            {globalLimitBadge ? (
+              <span
+                className="badge badge-throttled mono"
+                style={{ opacity: snapshot.shaper_enabled ? 1 : 0.55 }}
+              >
+                {globalLimitBadge}
+              </span>
+            ) : (
+              <span className="global-limit-unlimited mono">{strings.unlimited(lang)}</span>
+            )}
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              style={{
+                color: "var(--on-surface-variant)",
+                transform: globalExpanded ? "rotate(180deg)" : "none",
+                transition: "transform 0.15s",
+                flexShrink: 0,
+              }}
+            >
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </span>
+        </button>
+        {globalExpanded && (
+          <div className="global-limit-editor">
+            {renderGlobalLimitSection("download")}
+            {renderGlobalLimitSection("upload")}
+            {hasGlobalRule && shaperAvailable && (
+              <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                <button
+                  className="inline-btn danger"
+                  onClick={() => {
+                    setGlobalEditingDir(null);
+                    setGlobalCustomError(null);
+                    setGlobalDraftDl(null);
+                    setGlobalDraftUl(null);
+                    void applyGlobalRule(null, null);
+                  }}
+                >
+                  {strings.clearGlobalLimit(lang)}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Filter Row */}
@@ -429,11 +783,21 @@ export const PopoverApp: React.FC = () => {
                 app.rule == null
               }
               shaperAvailable={shaperAvailable}
+              confirmingBlock={pendingBlockConfirmId === app.app_id}
+              onConfirmingBlockChange={(confirming) =>
+                setPendingBlockConfirmId((cur) =>
+                  confirming ? app.app_id : cur === app.app_id ? null : cur
+                )
+              }
               onHoverChange={(h) =>
                 setHoveredId((cur) => (h ? app.app_id : cur === app.app_id ? null : cur))
               }
               onToggleExpand={() =>
-                setExpandedId((cur) => (cur === app.app_id ? null : app.app_id))
+                setExpandedId((cur) => {
+                  const next = cur === app.app_id ? null : app.app_id;
+                  if (next != null) setGlobalExpanded(false);
+                  return next;
+                })
               }
               onApplyRule={(dl, ul, blk) => applyRule(app.app_id, dl, ul, blk)}
             />

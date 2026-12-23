@@ -540,6 +540,7 @@ impl MonitorState {
             shaper_available: shaper.available,
             history: self.history.iter().cloned().collect(),
             apps,
+            global_rule: shaper.global_rule.clone(),
         }
     }
 }

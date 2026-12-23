@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::protocol::AppRule;
+use crate::protocol::{AppRule, GlobalRule};
 use crate::shaper::ShaperEngine;
 
 #[cfg(target_os = "macos")]
@@ -38,6 +38,8 @@ pub struct PersistedState {
     pub enabled: bool,
     #[serde(default)]
     pub rules: Vec<AppRule>,
+    #[serde(default)]
+    pub global_rule: Option<GlobalRule>,
 }
 
 impl Default for PersistedState {
@@ -46,6 +48,7 @@ impl Default for PersistedState {
             version: STATE_SCHEMA_VERSION,
             enabled: true,
             rules: Vec::new(),
+            global_rule: None,
         }
     }
 }
@@ -225,6 +228,10 @@ mod tests {
                     blocked: true,
                 },
             ],
+            global_rule: Some(GlobalRule {
+                download_limit_bps: Some(20_000_000),
+                upload_limit_bps: Some(5_000_000),
+            }),
         };
 
         save_state_atomic(&path, &state).expect("save_state_atomic");
@@ -294,6 +301,10 @@ mod tests {
                     blocked: false,
                 },
             ],
+            global_rule: Some(GlobalRule {
+                download_limit_bps: Some(5_000_000_000),
+                upload_limit_bps: None,
+            }),
         };
 
         engine.apply_persisted_state(state);
@@ -301,5 +312,27 @@ mod tests {
         assert_eq!(engine.rules.len(), 1);
         let clamped = engine.rules.get("bin:iperf3").expect("valid rule kept");
         assert_eq!(clamped.download_limit_bps, Some(262_500_000));
+        assert_eq!(
+            engine.global_rule,
+            Some(GlobalRule {
+                download_limit_bps: Some(262_500_000),
+                upload_limit_bps: None,
+            })
+        );
+    }
+
+    #[test]
+    fn load_legacy_state_without_global_rule_defaults_to_none() {
+        let dir = temp_dir("legacy");
+        let path = dir.join("state.json");
+        let raw = r#"{"version":1,"enabled":true,"rules":[]}"#;
+        fs::write(&path, raw).expect("write legacy state");
+
+        let loaded = load_state(&path).expect("load legacy state");
+        assert_eq!(loaded.global_rule, None);
+        assert!(loaded.enabled);
+        assert!(loaded.rules.is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1,5 +1,19 @@
 import Foundation
 
+struct GlobalRule: Codable, Equatable {
+    var downloadLimitBps: UInt64?
+    var uploadLimitBps: UInt64?
+
+    enum CodingKeys: String, CodingKey {
+        case downloadLimitBps = "download_limit_bps"
+        case uploadLimitBps = "upload_limit_bps"
+    }
+
+    var hasActiveLimit: Bool {
+        downloadLimitBps != nil || uploadLimitBps != nil
+    }
+}
+
 struct AppRule: Codable, Equatable {
     let appId: String
     var downloadLimitBps: UInt64?
@@ -74,6 +88,7 @@ struct DaemonSnapshot: Codable, Equatable {
     let shaperAvailable: Bool
     let history: [SpeedPoint]
     let apps: [AppTrafficEntry]
+    let globalRule: GlobalRule?
 
     enum CodingKeys: String, CodingKey {
         case primaryInterface = "primary_interface"
@@ -85,6 +100,7 @@ struct DaemonSnapshot: Codable, Equatable {
         case shaperAvailable = "shaper_available"
         case history
         case apps
+        case globalRule = "global_rule"
     }
 
     static var empty: DaemonSnapshot {
@@ -97,7 +113,8 @@ struct DaemonSnapshot: Codable, Equatable {
             shaperEnabled: false,
             shaperAvailable: false,
             history: Array(repeating: SpeedPoint(rxBps: 0, txBps: 0), count: 60),
-            apps: []
+            apps: [],
+            globalRule: nil
         )
     }
 }
@@ -232,6 +249,32 @@ struct TrafficStatsResponse: Codable, Equatable {
 struct ScrollFocusRequest: Equatable {
     let appId: String
     let token: Int
+}
+
+enum BlockProtection {
+    case none
+    case critical
+    case selfApp
+}
+
+enum AppBlockGuard {
+    private static let criticalMacIds: Set<String> = [
+        "bin:mdnsresponder",
+        "bin:configd",
+        "bin:trustd",
+        "bin:launchd",
+    ]
+
+    static func protection(for appId: String) -> BlockProtection {
+        let lower = appId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower == "bin:nnshaperd" || lower == "bin:nnshaper" || lower.hasSuffix("/nnshaper.app") {
+            return .selfApp
+        }
+        if criticalMacIds.contains(lower) {
+            return .critical
+        }
+        return .none
+    }
 }
 
 enum AppIdentityResolver {

@@ -1,5 +1,17 @@
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GlobalRule {
+    pub download_limit_bps: Option<u64>,
+    pub upload_limit_bps: Option<u64>,
+}
+
+impl GlobalRule {
+    pub fn has_limit(&self) -> bool {
+        self.download_limit_bps.is_some() || self.upload_limit_bps.is_some()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppRule {
     pub app_id: String,
@@ -41,6 +53,8 @@ pub struct DaemonSnapshot {
     pub shaper_available: bool,
     pub history: Vec<SpeedPoint>,
     pub apps: Vec<AppTrafficEntry>,
+    #[serde(default)]
+    pub global_rule: Option<GlobalRule>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -98,6 +112,10 @@ pub enum Request {
         upload_limit_bps: Option<u64>,
         #[serde(default)]
         blocked: bool,
+    },
+    SetGlobalRule {
+        download_limit_bps: Option<u64>,
+        upload_limit_bps: Option<u64>,
     },
     ResetAll,
     SetEnabled {
@@ -186,6 +204,14 @@ mod tests {
                 upload_limit_bps: None,
                 blocked: false,
             },
+            Request::SetGlobalRule {
+                download_limit_bps: Some(10_000_000),
+                upload_limit_bps: Some(2_000_000),
+            },
+            Request::SetGlobalRule {
+                download_limit_bps: None,
+                upload_limit_bps: None,
+            },
             Request::ResetAll,
             Request::SetEnabled { enabled: true },
             Request::GetTrafficStats {
@@ -269,5 +295,39 @@ mod tests {
         let sjson = serde_json::to_string(&stats_resp).expect("serialize stats response");
         let sparsed: Response = serde_json::from_str(&sjson).expect("deserialize stats response");
         assert_eq!(sparsed.stats, stats_resp.stats);
+    }
+
+    #[test]
+    fn daemon_snapshot_global_rule_serde_compat() {
+        let legacy = r#"{
+            "primary_interface": "en0",
+            "global_rx_bps": 100,
+            "global_tx_bps": 200,
+            "session_rx_bytes": 300,
+            "session_tx_bytes": 400,
+            "shaper_enabled": true,
+            "shaper_available": true,
+            "history": [],
+            "apps": []
+        }"#;
+        let parsed: DaemonSnapshot = serde_json::from_str(legacy).expect("parse legacy snapshot");
+        assert_eq!(parsed.global_rule, None);
+
+        let with_global = DaemonSnapshot {
+            global_rule: Some(GlobalRule {
+                download_limit_bps: Some(5_000_000),
+                upload_limit_bps: None,
+            }),
+            ..parsed
+        };
+        let encoded = serde_json::to_string(&with_global).expect("encode snapshot");
+        let decoded: DaemonSnapshot = serde_json::from_str(&encoded).expect("decode snapshot");
+        assert_eq!(
+            decoded.global_rule,
+            Some(GlobalRule {
+                download_limit_bps: Some(5_000_000),
+                upload_limit_bps: None,
+            })
+        );
     }
 }

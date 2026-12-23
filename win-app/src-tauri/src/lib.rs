@@ -309,6 +309,7 @@ fn initial_empty_payload() -> SnapshotPayload {
             shaper_available: false,
             history: vec![SpeedPoint { rx_bps: 0, tx_bps: 0 }; 60],
             apps: Vec::new(),
+            global_rule: None,
         },
     }
 }
@@ -691,6 +692,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_initial_state,
             commands::set_rule,
+            commands::set_global_rule,
             commands::reset_all,
             commands::set_enabled,
             commands::get_app_icon,

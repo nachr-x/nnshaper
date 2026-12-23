@@ -217,6 +217,44 @@ struct PopoverView: View {
             }
 
             SparklineView(history: store.snapshot.history, lang: store.lang)
+
+            Divider().background(Theme.outlineVariant.opacity(0.4))
+
+            globalLimitTrigger
+
+            if store.isGlobalLimitExpanded {
+                VStack(alignment: .leading, spacing: 10) {
+                    globalLimitSection(direction: .download)
+                    globalLimitSection(direction: .upload)
+                    if store.snapshot.globalRule?.hasActiveLimit == true {
+                        HStack {
+                            Spacer()
+                            Button {
+                                store.draftDlSlider.removeValue(forKey: AppStore.globalRuleEditorKey)
+                                store.draftUlSlider.removeValue(forKey: AppStore.globalRuleEditorKey)
+                                if store.activeLimitEditor?.appId == AppStore.globalRuleEditorKey {
+                                    store.closeLimitEditor()
+                                }
+                                store.setGlobalRule(downloadLimitBps: nil, uploadLimitBps: nil)
+                            } label: {
+                                Text(L10n.clearGlobalLimit(store.lang))
+                                    .font(.system(size: 11, weight: .medium))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(Theme.surfaceContainerHigh)
+                                    .foregroundColor(Theme.coralRed)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .stroke(Theme.outlineVariant.opacity(0.65), lineWidth: 1)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
         }
         .padding(12)
         .background(Theme.surfaceContainer)
@@ -225,6 +263,282 @@ struct PopoverView: View {
             RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
                 .stroke(Theme.outlineVariant.opacity(0.55), lineWidth: 1)
         )
+    }
+
+    private var globalLimitBadgeText: String? {
+        guard let rule = store.snapshot.globalRule else { return nil }
+        var parts: [String] = []
+        if let dl = rule.downloadLimitBps {
+            parts.append("↓ \(SpeedFormatter.formatLimitBadgeRate(dl, unit: store.speedUnit))")
+        }
+        if let ul = rule.uploadLimitBps {
+            parts.append("↑ \(SpeedFormatter.formatLimitBadgeRate(ul, unit: store.speedUnit))")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private var globalLimitTrigger: some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.18)) {
+                store.isGlobalLimitExpanded.toggle()
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "gauge")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(Theme.onSurfaceVariant)
+
+                Text(L10n.globalLimit(store.lang))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(Theme.onSurfaceVariant)
+
+                Spacer(minLength: 4)
+
+                if let badgeText = globalLimitBadgeText {
+                    Text(badgeText)
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Theme.throttledContainer)
+                        .foregroundColor(Theme.onThrottledContainer)
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .opacity(store.snapshot.shaperEnabled ? 1.0 : 0.55)
+                } else {
+                    Text(L10n.unlimited(store.lang))
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundColor(Theme.onSurfaceVariant.opacity(0.75))
+                }
+
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(Theme.onSurfaceVariant)
+                    .rotationEffect(.degrees(store.isGlobalLimitExpanded ? 180 : 0))
+                    .animation(.easeOut(duration: 0.18), value: store.isGlobalLimitExpanded)
+            }
+            .padding(.top, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(L10n.helpGlobalLimit(store.lang))
+    }
+
+    @ViewBuilder
+    private func globalLimitSection(direction: LimitDirection) -> some View {
+        let key = AppStore.globalRuleEditorKey
+        let isDownload = (direction == .download)
+        let title = isDownload ? L10n.downloadLimit(store.lang) : L10n.uploadLimit(store.lang)
+        let savedLimit = isDownload ? store.snapshot.globalRule?.downloadLimitBps : store.snapshot.globalRule?.uploadLimitBps
+        let currentDraft = isDownload ? store.draftDlSlider[key] : store.draftUlSlider[key]
+        let previewLimit: UInt64? = currentDraft.map { ThrottleScale.bpsFromSlider($0, unit: store.speedUnit) } ?? savedLimit
+        let sliderVal = currentDraft ?? ThrottleScale.sliderFromBps(savedLimit, unit: store.speedUnit)
+        let defaultAccent = isDownload ? Theme.electricBlue : Theme.emeraldGreen
+        let isEditorOpen = store.activeLimitEditor == LimitEditorTarget(appId: key, direction: direction)
+
+        let sliderBinding = Binding<Double>(
+            get: {
+                if isDownload {
+                    return store.draftDlSlider[key] ?? ThrottleScale.sliderFromBps(store.snapshot.globalRule?.downloadLimitBps, unit: store.speedUnit)
+                } else {
+                    return store.draftUlSlider[key] ?? ThrottleScale.sliderFromBps(store.snapshot.globalRule?.uploadLimitBps, unit: store.speedUnit)
+                }
+            },
+            set: { newVal in
+                if isDownload {
+                    store.draftDlSlider[key] = newVal
+                } else {
+                    store.draftUlSlider[key] = newVal
+                }
+            }
+        )
+
+        let inputBinding = Binding<String>(
+            get: { store.customLimitInput },
+            set: { newVal in
+                store.customLimitInput = newVal
+                store.customLimitError = nil
+            }
+        )
+
+        let inputBorderColor: Color = {
+            switch store.customLimitError {
+            case .invalid:
+                return Theme.coralRed
+            case .exceedsMax:
+                return Theme.amberThrottle
+            case nil:
+                return Theme.electricBlue
+            }
+        }()
+
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(Theme.onSurfaceVariant)
+
+                Spacer()
+
+                if isEditorOpen {
+                    HStack(spacing: 4) {
+                        TextField(
+                            store.speedUnit == .bytesPerSec ? "e.g. 2MB" : "e.g. 10Mbps",
+                            text: inputBinding
+                        )
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundColor(Theme.onSurface)
+                        .padding(.horizontal, 6)
+                        .frame(width: 90, height: 22)
+                        .background(Theme.surfaceLowest)
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .stroke(inputBorderColor, lineWidth: 1)
+                        )
+                        .onSubmit {
+                            submitGlobalCustomLimit(isDownload: isDownload)
+                        }
+                        .onExitCommand {
+                            store.closeLimitEditor()
+                        }
+
+                        Button {
+                            submitGlobalCustomLimit(isDownload: isDownload)
+                        } label: {
+                            Text("OK")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .padding(.horizontal, 7)
+                                .frame(height: 22)
+                                .background(Theme.electricBlue)
+                                .foregroundColor(.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } else {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            store.toggleLimitEditor(
+                                appId: key,
+                                direction: direction,
+                                currentBps: previewLimit
+                            )
+                        }
+                    } label: {
+                        Text(previewLimit.map { SpeedFormatter.formatLimitBadgeRate($0, unit: store.speedUnit) } ?? L10n.unlimited(store.lang))
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .monospacedDigit()
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(previewLimit == nil ? Theme.surfaceContainerHigh : Theme.throttledContainer)
+                            .foregroundColor(previewLimit == nil ? defaultAccent : Theme.onThrottledContainer)
+                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .stroke(
+                                        previewLimit == nil ? Theme.outlineVariant.opacity(0.55) : Theme.amberThrottle.opacity(0.35),
+                                        lineWidth: 1
+                                    )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.helpCustomLimit(isDownload: isDownload, store.lang))
+                }
+            }
+
+            if isEditorOpen, case .exceedsMax(let maxLabel) = store.customLimitError {
+                HStack(spacing: 4) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 9))
+                    Text(L10n.dummynetMaxLimit(maxLabel, store.lang))
+                        .font(.system(size: 10, weight: .medium))
+                }
+                .foregroundColor(Theme.amberThrottle)
+            }
+
+            Slider(value: sliderBinding, in: 0...1) { editing in
+                if !editing {
+                    let val: Double
+                    if isDownload {
+                        val = store.draftDlSlider.removeValue(forKey: key) ?? sliderVal
+                    } else {
+                        val = store.draftUlSlider.removeValue(forKey: key) ?? sliderVal
+                    }
+                    let targetBps = ThrottleScale.bpsFromSlider(val, unit: store.speedUnit)
+                    if isDownload {
+                        store.setGlobalRule(downloadLimitBps: targetBps, uploadLimitBps: store.snapshot.globalRule?.uploadLimitBps)
+                    } else {
+                        store.setGlobalRule(downloadLimitBps: store.snapshot.globalRule?.downloadLimitBps, uploadLimitBps: targetBps)
+                    }
+                }
+            }
+            .tint(defaultAccent)
+
+            HStack(spacing: 4) {
+                ForEach(ThrottleScale.presetOptions(for: store.speedUnit)) { preset in
+                    let isSelected = savedLimit == preset.bps
+                    Button {
+                        if isDownload {
+                            store.draftDlSlider.removeValue(forKey: key)
+                        } else {
+                            store.draftUlSlider.removeValue(forKey: key)
+                        }
+                        if isEditorOpen {
+                            store.closeLimitEditor()
+                        }
+                        if isDownload {
+                            store.setGlobalRule(downloadLimitBps: preset.bps, uploadLimitBps: store.snapshot.globalRule?.uploadLimitBps)
+                        } else {
+                            store.setGlobalRule(downloadLimitBps: store.snapshot.globalRule?.downloadLimitBps, uploadLimitBps: preset.bps)
+                        }
+                    } label: {
+                        Text(preset.label)
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 3)
+                            .background(isSelected ? Theme.electricBlue.opacity(0.16) : Theme.surfaceContainer)
+                            .foregroundColor(isSelected ? Theme.onSurface : Theme.onSurfaceVariant)
+                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .stroke(
+                                        isSelected ? Theme.electricBlue : Theme.outlineVariant.opacity(0.55),
+                                        lineWidth: 1
+                                    )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func submitGlobalCustomLimit(isDownload: Bool) {
+        switch ThrottleScale.parseCustomRateInput(store.customLimitInput, speedUnit: store.speedUnit) {
+        case .valid(let bps):
+            applyGlobalCustomLimit(bps: bps, isDownload: isDownload)
+        case .unlimited:
+            applyGlobalCustomLimit(bps: nil, isDownload: isDownload)
+        case .invalid:
+            store.customLimitError = .invalid
+        case .exceedsMax(let maxLabel):
+            store.customLimitError = .exceedsMax(maxLabel)
+        }
+    }
+
+    private func applyGlobalCustomLimit(bps: UInt64?, isDownload: Bool) {
+        let key = AppStore.globalRuleEditorKey
+        if isDownload {
+            store.draftDlSlider.removeValue(forKey: key)
+            store.setGlobalRule(downloadLimitBps: bps, uploadLimitBps: store.snapshot.globalRule?.uploadLimitBps)
+        } else {
+            store.draftUlSlider.removeValue(forKey: key)
+            store.setGlobalRule(downloadLimitBps: store.snapshot.globalRule?.downloadLimitBps, uploadLimitBps: bps)
+        }
+        store.closeLimitEditor()
     }
 
     private var filterRow: some View {

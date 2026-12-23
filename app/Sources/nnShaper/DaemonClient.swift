@@ -144,6 +144,16 @@ final class DaemonClient: @unchecked Sendable {
     }
 
     @discardableResult
+    func setGlobalRule(downloadLimitBps: UInt64?, uploadLimitBps: UInt64?) -> Bool {
+        var req: [String: Any] = [
+            "cmd": "set_global_rule",
+        ]
+        req["download_limit_bps"] = downloadLimitBps ?? NSNull()
+        req["upload_limit_bps"] = uploadLimitBps ?? NSNull()
+        return sendRaw(req)?.ok == true
+    }
+
+    @discardableResult
     func resetAll() -> Bool {
         sendRaw(["cmd": "reset_all"])?.ok == true
     }

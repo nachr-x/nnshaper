@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use nnshaperd::protocol::{AppRule, AppTrafficEntry, DaemonSnapshot};
+use nnshaperd::protocol::{AppRule, AppTrafficEntry, DaemonSnapshot, GlobalRule};
 
 use crate::rate::{format_bytes, format_rate, format_rate_dual, DisplayUnit};
 use crate::resolve::ResolvedTarget;
@@ -40,6 +40,15 @@ struct StatusJson<'a> {
     apps_count: usize,
     limited_count: usize,
     blocked_count: usize,
+    global_rule: Option<&'a GlobalRule>,
+}
+
+#[derive(Serialize)]
+struct GlobalRuleEchoJson<'a> {
+    ok: bool,
+    global_rule: Option<&'a GlobalRule>,
+    shaper_enabled: bool,
+    shaper_available: bool,
 }
 
 #[derive(Serialize)]
@@ -179,6 +188,7 @@ pub fn print_status(
             apps_count: snapshot.apps.len(),
             limited_count,
             blocked_count,
+            global_rule: snapshot.global_rule.as_ref(),
         };
         if let Ok(s) = serde_json::to_string(&payload) {
             println!("{s}");
@@ -214,6 +224,62 @@ pub fn print_status(
         blocked_count,
         snapshot.apps.len()
     );
+    if let Some(g) = snapshot.global_rule.as_ref().filter(|g| g.has_limit()) {
+        let down = g
+            .download_limit_bps
+            .map(|v| format_rate(v, unit))
+            .unwrap_or_else(|| "Unlimited".to_string());
+        let up = g
+            .upload_limit_bps
+            .map(|v| format_rate(v, unit))
+            .unwrap_or_else(|| "Unlimited".to_string());
+        println!("Global:    ↓ {down} | ↑ {up}");
+    }
+}
+
+pub fn print_global_rule_echo(snapshot: &DaemonSnapshot, json: bool, quiet: bool) {
+    let rule = snapshot.global_rule.as_ref().filter(|g| g.has_limit());
+    if json {
+        if !quiet {
+            let payload = GlobalRuleEchoJson {
+                ok: true,
+                global_rule: rule,
+                shaper_enabled: snapshot.shaper_enabled,
+                shaper_available: snapshot.shaper_available,
+            };
+            if let Ok(s) = serde_json::to_string(&payload) {
+                println!("{s}");
+            }
+        }
+        return;
+    }
+
+    if !quiet {
+        match rule {
+            None => println!("✓ Global limit cleared"),
+            Some(g) => {
+                let down = g
+                    .download_limit_bps
+                    .map(format_rate_dual)
+                    .unwrap_or_else(|| "Unlimited".to_string());
+                let up = g
+                    .upload_limit_bps
+                    .map(format_rate_dual)
+                    .unwrap_or_else(|| "Unlimited".to_string());
+                println!("✓ Global limit updated");
+                println!("  Down: {down} | Up: {up}");
+            }
+        }
+    }
+
+    if !snapshot.shaper_enabled {
+        eprintln!("⚠ Global shaper is disabled. Rule saved; run 'nnshaper enable' to activate.");
+    }
+    if !snapshot.shaper_available {
+        eprintln!(
+            "⚠ Kernel shaper is unavailable (daemon running without root/pf). Rule saved only."
+        );
+    }
 }
 
 pub fn print_apps_table(apps: &[&AppTrafficEntry], unit: DisplayUnit, json: bool) {

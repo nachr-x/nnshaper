@@ -64,6 +64,18 @@ pub fn set_rule(
 }
 
 #[tauri::command]
+pub fn set_global_rule(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    download_limit_bps: Option<u64>,
+    upload_limit_bps: Option<u64>,
+) -> Result<(), String> {
+    pipe_client::set_global_rule(download_limit_bps, upload_limit_bps)?;
+    emit_fresh_snapshot(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
 pub fn reset_all(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     pipe_client::reset_all()?;
     emit_fresh_snapshot(&app, &state);

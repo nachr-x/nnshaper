@@ -411,6 +411,9 @@ fn dispatch_request(
             upload_limit_bps,
             blocked,
         } => {
+            if blocked && crate::shaper::is_self_app_id(&app_id) {
+                return Response::err("Cannot block nnShaper itself");
+            }
             let updated = {
                 let Ok(mut shp) = shaper.lock() else {
                     return Response::err("shaper lock poisoned");
@@ -429,6 +432,19 @@ fn dispatch_request(
             } else {
                 Response::err("failed to update rule")
             }
+        }
+        Request::SetGlobalRule {
+            download_limit_bps,
+            upload_limit_bps,
+        } => {
+            {
+                let Ok(mut shp) = shaper.lock() else {
+                    return Response::err("shaper lock poisoned");
+                };
+                shp.set_global_rule(download_limit_bps, upload_limit_bps);
+            }
+            state_store.persist_latest(shaper);
+            Response::ok_simple()
         }
         Request::ResetAll => {
             {

@@ -31,6 +31,12 @@ use windows::Win32::System::Pipes::WaitNamedPipeW;
 pub const DEFAULT_PIPE_NAME: &str = r"\\.\pipe\nnshaper";
 const HISTORY_LEN: usize = 60;
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GlobalRule {
+    pub download_limit_bps: Option<u64>,
+    pub upload_limit_bps: Option<u64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppRule {
     pub app_id: String,
@@ -72,6 +78,8 @@ pub struct DaemonSnapshot {
     pub shaper_available: bool,
     pub history: Vec<SpeedPoint>,
     pub apps: Vec<AppTrafficEntry>,
+    #[serde(default)]
+    pub global_rule: Option<GlobalRule>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -134,6 +142,10 @@ pub enum Request {
         download_limit_bps: Option<u64>,
         upload_limit_bps: Option<u64>,
         blocked: bool,
+    },
+    SetGlobalRule {
+        download_limit_bps: Option<u64>,
+        upload_limit_bps: Option<u64>,
     },
     ResetAll,
     SetEnabled {
@@ -299,6 +311,23 @@ pub fn set_rule(
     }
 }
 
+pub fn set_global_rule(
+    download_limit_bps: Option<u64>,
+    upload_limit_bps: Option<u64>,
+) -> Result<(), String> {
+    let resp = send_request(&Request::SetGlobalRule {
+        download_limit_bps,
+        upload_limit_bps,
+    })?;
+    if resp.ok {
+        Ok(())
+    } else {
+        Err(resp
+            .error
+            .unwrap_or_else(|| "set_global_rule failed".to_string()))
+    }
+}
+
 pub fn reset_all() -> Result<(), String> {
     let resp = send_request(&Request::ResetAll)?;
     if resp.ok {
@@ -405,6 +434,7 @@ impl LocalMonitor {
             shaper_available: false,
             history: self.history.iter().cloned().collect(),
             apps: Vec::new(),
+            global_rule: None,
         }
     }
 }

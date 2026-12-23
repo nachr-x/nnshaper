@@ -10,8 +10,10 @@ use std::time::{Duration, Instant};
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 
 use crate::config::{PersistedState, STATE_SCHEMA_VERSION};
-use crate::process::{app_id_key, normalize_app_id, query_process_image, snapshot_existing_ports_by_pid};
-use crate::protocol::AppRule;
+use crate::process::{
+    app_id_key, exe_basename, normalize_app_id, query_process_image, snapshot_existing_ports_by_pid,
+};
+use crate::protocol::{AppRule, GlobalRule};
 use crate::wfp::WfpBlocker;
 use crate::windivert::{
     parse_packet_local_port, WinDivertAddress, WinDivertClose, WinDivertOpen, WinDivertRecv,
@@ -35,6 +37,7 @@ struct RuleSetSnapshot {
     enabled: bool,
     /// app_id_key -> normalized AppRule
     rules: HashMap<String, AppRule>,
+    global_rule: Option<GlobalRule>,
     version: u64,
 }
 
@@ -53,17 +56,31 @@ struct DirectionLimit {
     rate_bps: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum BucketKey {
+    Global,
+    App(u64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScheduleDecision {
+    Immediate,
+    Delay(Instant),
+    Drop,
+}
+
 #[derive(Default)]
 struct PortThrottleMap {
     /// (proto, local_port) -> inbound download limit
     dl: HashMap<(u8, u16), DirectionLimit>,
     /// (proto, local_port) -> outbound upload limit
     ul: HashMap<(u8, u16), DirectionLimit>,
+    global_dl_bps: Option<f64>,
+    global_ul_bps: Option<f64>,
 }
 
 struct BucketState {
     next_available: Instant,
-    rate_bps: f64,
 }
 
 struct ScheduledPacket {
@@ -112,55 +129,145 @@ fn build_targeted_filter(
     dl_udp: &BTreeSet<u16>,
     ul_tcp: &BTreeSet<u16>,
     ul_udp: &BTreeSet<u16>,
+    global_dl: bool,
+    global_ul: bool,
 ) -> Option<String> {
+    if global_dl && global_ul {
+        return Some("!loopback and (tcp or udp)".to_string());
+    }
+
     let mut parts = Vec::new();
 
-    let mut dl_clauses = Vec::new();
-    if !dl_tcp.is_empty() {
-        let expr = dl_tcp
-            .iter()
-            .map(|p| format!("tcp.DstPort == {p}"))
-            .collect::<Vec<_>>()
-            .join(" or ");
-        dl_clauses.push(format!("({expr})"));
-    }
-    if !dl_udp.is_empty() {
-        let expr = dl_udp
-            .iter()
-            .map(|p| format!("udp.DstPort == {p}"))
-            .collect::<Vec<_>>()
-            .join(" or ");
-        dl_clauses.push(format!("({expr})"));
-    }
-    if !dl_clauses.is_empty() {
-        parts.push(format!("(inbound and ({}))", dl_clauses.join(" or ")));
+    if global_dl {
+        parts.push("(!loopback and inbound and (tcp or udp))".to_string());
+    } else {
+        let mut dl_clauses = Vec::new();
+        if !dl_tcp.is_empty() {
+            let expr = dl_tcp
+                .iter()
+                .map(|p| format!("tcp.DstPort == {p}"))
+                .collect::<Vec<_>>()
+                .join(" or ");
+            dl_clauses.push(format!("({expr})"));
+        }
+        if !dl_udp.is_empty() {
+            let expr = dl_udp
+                .iter()
+                .map(|p| format!("udp.DstPort == {p}"))
+                .collect::<Vec<_>>()
+                .join(" or ");
+            dl_clauses.push(format!("({expr})"));
+        }
+        if !dl_clauses.is_empty() {
+            parts.push(format!("(inbound and ({}))", dl_clauses.join(" or ")));
+        }
     }
 
-    let mut ul_clauses = Vec::new();
-    if !ul_tcp.is_empty() {
-        let expr = ul_tcp
-            .iter()
-            .map(|p| format!("tcp.SrcPort == {p}"))
-            .collect::<Vec<_>>()
-            .join(" or ");
-        ul_clauses.push(format!("({expr})"));
-    }
-    if !ul_udp.is_empty() {
-        let expr = ul_udp
-            .iter()
-            .map(|p| format!("udp.SrcPort == {p}"))
-            .collect::<Vec<_>>()
-            .join(" or ");
-        ul_clauses.push(format!("({expr})"));
-    }
-    if !ul_clauses.is_empty() {
-        parts.push(format!("(outbound and ({}))", ul_clauses.join(" or ")));
+    if global_ul {
+        parts.push("(!loopback and outbound and (tcp or udp))".to_string());
+    } else {
+        let mut ul_clauses = Vec::new();
+        if !ul_tcp.is_empty() {
+            let expr = ul_tcp
+                .iter()
+                .map(|p| format!("tcp.SrcPort == {p}"))
+                .collect::<Vec<_>>()
+                .join(" or ");
+            ul_clauses.push(format!("({expr})"));
+        }
+        if !ul_udp.is_empty() {
+            let expr = ul_udp
+                .iter()
+                .map(|p| format!("udp.SrcPort == {p}"))
+                .collect::<Vec<_>>()
+                .join(" or ");
+            ul_clauses.push(format!("({expr})"));
+        }
+        if !ul_clauses.is_empty() {
+            parts.push(format!("(outbound and ({}))", ul_clauses.join(" or ")));
+        }
     }
 
     if parts.is_empty() {
         None
     } else {
         Some(parts.join(" or "))
+    }
+}
+
+fn schedule_packet_dual(
+    now: Instant,
+    pkt_len: usize,
+    outbound: bool,
+    app_lim: Option<DirectionLimit>,
+    global_rate_bps: Option<f64>,
+    buckets: &mut HashMap<(BucketKey, bool), BucketState>,
+) -> ScheduleDecision {
+    let mut app_candidate: Option<(u64, Instant)> = None;
+    let mut global_candidate: Option<Instant> = None;
+
+    if let Some(lim) = app_lim {
+        let rate = lim.rate_bps.max(1.0);
+        let pkt_time_s = (pkt_len as f64) / rate;
+        let burst_s = Duration::from_secs_f64(BURST_ALLOWANCE_SECS.max(pkt_time_s));
+        let max_delay = Duration::from_secs_f64((4.0 * pkt_time_s).clamp(0.12, 0.30));
+        let earliest = now.checked_sub(burst_s).unwrap_or(now);
+        let prev = buckets
+            .get(&(BucketKey::App(lim.app_key_hash), outbound))
+            .map(|b| b.next_available)
+            .unwrap_or(earliest);
+        let base = if prev < earliest { earliest } else { prev };
+        let scheduled_at = base + Duration::from_secs_f64(pkt_time_s);
+        if scheduled_at > now + max_delay {
+            return ScheduleDecision::Drop;
+        }
+        app_candidate = Some((lim.app_key_hash, scheduled_at));
+    }
+
+    if let Some(g_rate) = global_rate_bps {
+        let rate = g_rate.max(1.0);
+        let pkt_time_s = (pkt_len as f64) / rate;
+        let burst_s = Duration::from_secs_f64(BURST_ALLOWANCE_SECS.max(pkt_time_s));
+        let max_delay = Duration::from_secs_f64((4.0 * pkt_time_s).clamp(0.12, 0.30));
+        let earliest = now.checked_sub(burst_s).unwrap_or(now);
+        let prev = buckets
+            .get(&(BucketKey::Global, outbound))
+            .map(|b| b.next_available)
+            .unwrap_or(earliest);
+        let base = if prev < earliest { earliest } else { prev };
+        let scheduled_at = base + Duration::from_secs_f64(pkt_time_s);
+        if scheduled_at > now + max_delay {
+            return ScheduleDecision::Drop;
+        }
+        global_candidate = Some(scheduled_at);
+    }
+
+    let mut target: Option<Instant> = None;
+    if let Some((hash, scheduled_at)) = app_candidate {
+        buckets.insert(
+            (BucketKey::App(hash), outbound),
+            BucketState {
+                next_available: scheduled_at,
+            },
+        );
+        target = Some(scheduled_at);
+    }
+    if let Some(scheduled_at) = global_candidate {
+        buckets.insert(
+            (BucketKey::Global, outbound),
+            BucketState {
+                next_available: scheduled_at,
+            },
+        );
+        target = Some(match target {
+            Some(prev) => prev.max(scheduled_at),
+            None => scheduled_at,
+        });
+    }
+
+    match target {
+        Some(t) if t > now + Duration::from_micros(500) => ScheduleDecision::Delay(t),
+        _ => ScheduleDecision::Immediate,
     }
 }
 
@@ -180,8 +287,14 @@ pub struct ShaperEngine {
     pub enabled: bool,
     pub available: bool,
     pub rules: HashMap<String, AppRule>,
+    pub global_rule: Option<GlobalRule>,
     pub active_ports_by_app: HashMap<String, usize>,
     runtime: Option<RuntimeHandles>,
+}
+
+pub fn is_self_app_id(app_id: &str) -> bool {
+    let key = app_id_key(app_id);
+    matches!(exe_basename(&key), "nnshaperd.exe" | "nnshaper-win.exe")
 }
 
 impl ShaperEngine {
@@ -191,6 +304,7 @@ impl ShaperEngine {
                 enabled: true,
                 available: false,
                 rules: HashMap::new(),
+                global_rule: None,
                 active_ports_by_app: HashMap::new(),
                 runtime: None,
             };
@@ -222,12 +336,14 @@ impl ShaperEngine {
                 enabled: true,
                 available,
                 rules: HashMap::new(),
+                global_rule: None,
                 active_ports_by_app: HashMap::new(),
                 runtime: Some(RuntimeHandles {
                     running: Arc::new(AtomicBool::new(false)),
                     rules_shared: Arc::new(RwLock::new(RuleSetSnapshot {
                         enabled: true,
                         rules: HashMap::new(),
+                        global_rule: None,
                         version: 0,
                     })),
                     ports_shared: Arc::new((Mutex::new(ActivePortsState::default()), Condvar::new())),
@@ -245,6 +361,7 @@ impl ShaperEngine {
         let rules_shared = Arc::new(RwLock::new(RuleSetSnapshot {
             enabled: true,
             rules: HashMap::new(),
+            global_rule: None,
             version: 0,
         }));
         let ports_shared = Arc::new((Mutex::new(ActivePortsState::default()), Condvar::new()));
@@ -272,6 +389,7 @@ impl ShaperEngine {
             enabled: true,
             available: true,
             rules: HashMap::new(),
+            global_rule: None,
             active_ports_by_app: HashMap::new(),
             runtime: Some(RuntimeHandles {
                 running,
@@ -293,6 +411,9 @@ impl ShaperEngine {
             return;
         }
         rule.app_id = norm;
+        if rule.blocked && is_self_app_id(&rule.app_id) {
+            rule.blocked = false;
+        }
         rule.download_limit_bps = rule
             .download_limit_bps
             .map(|v| v.clamp(MIN_LIMIT_BPS, MAX_LIMIT_BPS));
@@ -309,6 +430,24 @@ impl ShaperEngine {
         self.apply_rules_to_runtime();
     }
 
+    pub fn set_global_rule(
+        &mut self,
+        download_limit_bps: Option<u64>,
+        upload_limit_bps: Option<u64>,
+    ) {
+        let dl = download_limit_bps.map(|v| v.clamp(MIN_LIMIT_BPS, MAX_LIMIT_BPS));
+        let ul = upload_limit_bps.map(|v| v.clamp(MIN_LIMIT_BPS, MAX_LIMIT_BPS));
+        if dl.is_none() && ul.is_none() {
+            self.global_rule = None;
+        } else {
+            self.global_rule = Some(GlobalRule {
+                download_limit_bps: dl,
+                upload_limit_bps: ul,
+            });
+        }
+        self.apply_rules_to_runtime();
+    }
+
     pub fn export_state(&self) -> PersistedState {
         let mut rules: Vec<AppRule> = self.rules.values().cloned().collect();
         rules.sort_by(|a, b| a.app_id.cmp(&b.app_id));
@@ -316,6 +455,7 @@ impl ShaperEngine {
             version: STATE_SCHEMA_VERSION,
             enabled: self.enabled,
             rules,
+            global_rule: self.global_rule.clone(),
         }
     }
 
@@ -328,6 +468,9 @@ impl ShaperEngine {
                 continue;
             }
             rule.app_id = norm;
+            if rule.blocked && is_self_app_id(&rule.app_id) {
+                rule.blocked = false;
+            }
             rule.download_limit_bps = rule
                 .download_limit_bps
                 .map(|v| v.clamp(MIN_LIMIT_BPS, MAX_LIMIT_BPS));
@@ -339,11 +482,30 @@ impl ShaperEngine {
                 self.rules.insert(rule.app_id.clone(), rule);
             }
         }
+        if let Some(g) = state.global_rule {
+            let dl = g
+                .download_limit_bps
+                .map(|v| v.clamp(MIN_LIMIT_BPS, MAX_LIMIT_BPS));
+            let ul = g
+                .upload_limit_bps
+                .map(|v| v.clamp(MIN_LIMIT_BPS, MAX_LIMIT_BPS));
+            self.global_rule = if dl.is_none() && ul.is_none() {
+                None
+            } else {
+                Some(GlobalRule {
+                    download_limit_bps: dl,
+                    upload_limit_bps: ul,
+                })
+            };
+        } else {
+            self.global_rule = None;
+        }
         self.apply_rules_to_runtime();
     }
 
     pub fn reset_all(&mut self) {
         self.rules.clear();
+        self.global_rule = None;
         self.apply_rules_to_runtime();
     }
 
@@ -385,6 +547,11 @@ impl ShaperEngine {
         }
 
         let mut rules_by_key: HashMap<String, AppRule> = HashMap::new();
+        let active_global = if self.enabled {
+            self.global_rule.clone()
+        } else {
+            None
+        };
         if self.enabled {
             for r in self.rules.values() {
                 if r.download_limit_bps.is_some() || r.upload_limit_bps.is_some() {
@@ -396,9 +563,32 @@ impl ShaperEngine {
         // Update shared rules snapshot.
         let mut need_filter_rebuild = false;
         if let Ok(mut rs) = rt.rules_shared.write() {
+            let old_global_dl = rs
+                .global_rule
+                .as_ref()
+                .and_then(|g| g.download_limit_bps)
+                .is_some();
+            let old_global_ul = rs
+                .global_rule
+                .as_ref()
+                .and_then(|g| g.upload_limit_bps)
+                .is_some();
+            let new_global_dl = active_global
+                .as_ref()
+                .and_then(|g| g.download_limit_bps)
+                .is_some();
+            let new_global_ul = active_global
+                .as_ref()
+                .and_then(|g| g.upload_limit_bps)
+                .is_some();
+
             let old_keys: HashSet<&String> = rs.rules.keys().collect();
             let new_keys: HashSet<&String> = rules_by_key.keys().collect();
-            if rs.enabled != self.enabled || old_keys != new_keys {
+            if rs.enabled != self.enabled
+                || old_global_dl != new_global_dl
+                || old_global_ul != new_global_ul
+                || old_keys != new_keys
+            {
                 need_filter_rebuild = true;
             } else {
                 // Check if direction presence (DL vs UL) changed for any key.
@@ -415,6 +605,7 @@ impl ShaperEngine {
             }
             rs.enabled = self.enabled;
             rs.rules = rules_by_key.clone();
+            rs.global_rule = active_global.clone();
             rs.version += 1;
         }
 
@@ -445,7 +636,7 @@ impl ShaperEngine {
             }
 
             if let Ok(mut tm) = rt.throttle_map.write() {
-                rebuild_throttle_map(&mut tm, &rules_by_key, &ps.by_app);
+                rebuild_throttle_map(&mut tm, &rules_by_key, active_global.as_ref(), &ps.by_app);
             }
 
             if need_filter_rebuild {
@@ -512,10 +703,17 @@ fn collect_existing_ports_for_apps(
 fn rebuild_throttle_map(
     tm: &mut PortThrottleMap,
     rules_by_key: &HashMap<String, AppRule>,
+    global_rule: Option<&GlobalRule>,
     by_app: &HashMap<String, (BTreeSet<u16>, BTreeSet<u16>)>,
 ) {
     tm.dl.clear();
     tm.ul.clear();
+    tm.global_dl_bps = global_rule
+        .and_then(|g| g.download_limit_bps)
+        .map(|v| v as f64);
+    tm.global_ul_bps = global_rule
+        .and_then(|g| g.upload_limit_bps)
+        .map(|v| v as f64);
     for (key, rule) in rules_by_key {
         let Some((tcp, udp)) = by_app.get(key) else {
             continue;
@@ -615,17 +813,42 @@ fn spawn_flow_thread(
                             (ch, entry.0.len() + entry.1.len())
                         };
                         if changed {
-                            ps.counts.insert(key, count);
+                            ps.counts.insert(key.clone(), count);
+                            let mut rebuild_net = true;
                             if let (Ok(rs), Ok(mut tm)) = (rules_shared.read(), throttle_map.write())
                             {
-                                rebuild_throttle_map(&mut tm, &rs.rules, &ps.by_app);
+                                rebuild_throttle_map(
+                                    &mut tm,
+                                    &rs.rules,
+                                    rs.global_rule.as_ref(),
+                                    &ps.by_app,
+                                );
+                                let global_has_dl = rs
+                                    .global_rule
+                                    .as_ref()
+                                    .and_then(|g| g.download_limit_bps)
+                                    .is_some();
+                                let global_has_ul = rs
+                                    .global_rule
+                                    .as_ref()
+                                    .and_then(|g| g.upload_limit_bps)
+                                    .is_some();
+                                if let Some(rule) = rs.rules.get(&key) {
+                                    let dl_uncovered =
+                                        rule.download_limit_bps.is_some() && !global_has_dl;
+                                    let ul_uncovered =
+                                        rule.upload_limit_bps.is_some() && !global_has_ul;
+                                    rebuild_net = dl_uncovered || ul_uncovered;
+                                }
                             }
-                            ps.filter_version += 1;
-                            let nh = net_handle.load(Ordering::Acquire) as isize;
-                            if nh != INVALID_WD_HANDLE {
-                                unsafe { WinDivertShutdown(nh, WINDIVERT_SHUTDOWN_BOTH) };
+                            if rebuild_net {
+                                ps.filter_version += 1;
+                                let nh = net_handle.load(Ordering::Acquire) as isize;
+                                if nh != INVALID_WD_HANDLE {
+                                    unsafe { WinDivertShutdown(nh, WINDIVERT_SHUTDOWN_BOTH) };
+                                }
+                                cv.notify_all();
                             }
-                            cv.notify_all();
                         }
                     }
                 }
@@ -651,22 +874,47 @@ fn spawn_flow_thread(
                                         ps.by_app.remove(&key);
                                         ps.counts.remove(&key);
                                     } else {
-                                        ps.counts.insert(key, len);
+                                        ps.counts.insert(key.clone(), len);
                                     }
                                 }
                             }
                             if changed {
+                                let mut rebuild_net = true;
                                 if let (Ok(rs), Ok(mut tm)) =
                                     (rules_shared.read(), throttle_map.write())
                                 {
-                                    rebuild_throttle_map(&mut tm, &rs.rules, &ps.by_app);
+                                    rebuild_throttle_map(
+                                        &mut tm,
+                                        &rs.rules,
+                                        rs.global_rule.as_ref(),
+                                        &ps.by_app,
+                                    );
+                                    let global_has_dl = rs
+                                        .global_rule
+                                        .as_ref()
+                                        .and_then(|g| g.download_limit_bps)
+                                        .is_some();
+                                    let global_has_ul = rs
+                                        .global_rule
+                                        .as_ref()
+                                        .and_then(|g| g.upload_limit_bps)
+                                        .is_some();
+                                    if let Some(rule) = rs.rules.get(&key) {
+                                        let dl_uncovered =
+                                            rule.download_limit_bps.is_some() && !global_has_dl;
+                                        let ul_uncovered =
+                                            rule.upload_limit_bps.is_some() && !global_has_ul;
+                                        rebuild_net = dl_uncovered || ul_uncovered;
+                                    }
                                 }
-                                ps.filter_version += 1;
-                                let nh = net_handle.load(Ordering::Acquire) as isize;
-                                if nh != INVALID_WD_HANDLE {
-                                    unsafe { WinDivertShutdown(nh, WINDIVERT_SHUTDOWN_BOTH) };
+                                if rebuild_net {
+                                    ps.filter_version += 1;
+                                    let nh = net_handle.load(Ordering::Acquire) as isize;
+                                    if nh != INVALID_WD_HANDLE {
+                                        unsafe { WinDivertShutdown(nh, WINDIVERT_SHUTDOWN_BOTH) };
+                                    }
+                                    cv.notify_all();
                                 }
-                                cv.notify_all();
                             }
                         }
                     }
@@ -713,7 +961,19 @@ fn spawn_net_manager_thread(
                                     }
                                 }
                             }
-                            build_targeted_filter(&dl_tcp, &dl_udp, &ul_tcp, &ul_udp)
+                            let global_dl = rs
+                                .global_rule
+                                .as_ref()
+                                .and_then(|g| g.download_limit_bps)
+                                .is_some();
+                            let global_ul = rs
+                                .global_rule
+                                .as_ref()
+                                .and_then(|g| g.upload_limit_bps)
+                                .is_some();
+                            build_targeted_filter(
+                                &dl_tcp, &dl_udp, &ul_tcp, &ul_udp, global_dl, global_ul,
+                            )
                         }
                     } else {
                         None
@@ -814,10 +1074,10 @@ fn spawn_net_manager_thread(
                 }
             });
 
-            // Recv loop (never sleeps): computes virtual finish time per (app_key_hash, is_outbound).
+            // Recv loop (never sleeps): computes virtual finish time per app + global bucket.
             let mut pkt_buf = vec![0u8; 65_536];
             let mut addr = WinDivertAddress::default();
-            let mut buckets: HashMap<(u64, bool), BucketState> = HashMap::new();
+            let mut buckets: HashMap<(BucketKey, bool), BucketState> = HashMap::new();
             let mut seq = 0u64;
             let mut recv_len = 0u32;
             let mut sent_imm = 0u32;
@@ -848,77 +1108,61 @@ fn spawn_net_manager_thread(
                 let outbound = addr.outbound();
                 let ipv6 = addr.ipv6();
 
-                let delay_target = if let Some((proto, local_port, is_ctrl)) =
+                let decision = if let Some((proto, local_port, is_ctrl)) =
                     parse_packet_local_port(pkt, outbound, ipv6)
                 {
                     if is_ctrl {
-                        None
+                        ScheduleDecision::Immediate
                     } else {
-                        let lim_opt = throttle_map.read().ok().and_then(|tm| {
-                            if outbound {
-                                tm.ul.get(&(proto, local_port)).copied()
-                            } else {
-                                tm.dl.get(&(proto, local_port)).copied()
-                            }
-                        });
-                        if let Some(lim) = lim_opt {
-                            let now = Instant::now();
-                            let pkt_time_s = (recv_len as f64) / lim.rate_bps.max(1.0);
-                            let burst_s = Duration::from_secs_f64(
-                                BURST_ALLOWANCE_SECS.max(pkt_time_s),
-                            );
-                            let max_delay = Duration::from_secs_f64(
-                                (4.0 * pkt_time_s).clamp(0.12, 0.30),
-                            );
-                            let bucket = buckets.entry((lim.app_key_hash, outbound)).or_insert(
-                                BucketState {
-                                    next_available: now - burst_s,
-                                    rate_bps: lim.rate_bps,
-                                },
-                            );
-                            bucket.rate_bps = lim.rate_bps;
-                            let earliest = now.checked_sub(burst_s).unwrap_or(now);
-                            if bucket.next_available < earliest {
-                                bucket.next_available = earliest;
-                            }
-                            let scheduled_at = bucket.next_available + Duration::from_secs_f64(pkt_time_s);
-                            if scheduled_at > now + max_delay {
-                                // Drop packet to signal TCP congestion control cleanly instead of stalling.
-                                continue;
-                            }
-                            bucket.next_available = scheduled_at;
-                            if scheduled_at > now + Duration::from_micros(500) {
-                                Some(scheduled_at)
-                            } else {
-                                None
-                            }
+                        let (app_lim, global_rate) = throttle_map
+                            .read()
+                            .ok()
+                            .map(|tm| {
+                                if outbound {
+                                    (tm.ul.get(&(proto, local_port)).copied(), tm.global_ul_bps)
+                                } else {
+                                    (tm.dl.get(&(proto, local_port)).copied(), tm.global_dl_bps)
+                                }
+                            })
+                            .unwrap_or((None, None));
+                        if app_lim.is_none() && global_rate.is_none() {
+                            ScheduleDecision::Immediate
                         } else {
-                            None
+                            schedule_packet_dual(
+                                Instant::now(),
+                                recv_len as usize,
+                                outbound,
+                                app_lim,
+                                global_rate,
+                                &mut buckets,
+                            )
                         }
                     }
                 } else {
-                    None
+                    ScheduleDecision::Immediate
                 };
 
-                if let Some(release_at) = delay_target {
-                    let (mtx, cv) = &*pacer_state;
-                    if let Ok(mut q) = mtx.lock() {
-                        if q.heap.len() < MAX_PACER_QUEUE_PACKETS
-                            && q.queued_bytes + pkt.len() <= MAX_PACER_QUEUE_BYTES
-                        {
-                            seq = seq.wrapping_add(1);
-                            q.queued_bytes += pkt.len();
-                            q.heap.push(Reverse(ScheduledPacket {
-                                release_at,
-                                seq,
-                                data: pkt.to_vec(),
-                                addr,
-                            }));
-                            cv.notify_one();
+                match decision {
+                    ScheduleDecision::Drop => continue,
+                    ScheduleDecision::Delay(release_at) => {
+                        let (mtx, cv) = &*pacer_state;
+                        if let Ok(mut q) = mtx.lock() {
+                            if q.heap.len() < MAX_PACER_QUEUE_PACKETS
+                                && q.queued_bytes + pkt.len() <= MAX_PACER_QUEUE_BYTES
+                            {
+                                seq = seq.wrapping_add(1);
+                                q.queued_bytes += pkt.len();
+                                q.heap.push(Reverse(ScheduledPacket {
+                                    release_at,
+                                    seq,
+                                    data: pkt.to_vec(),
+                                    addr,
+                                }));
+                                cv.notify_one();
+                            }
                         }
                     }
-                } else {
-                    unsafe {
+                    ScheduleDecision::Immediate => unsafe {
                         WinDivertSend(
                             h,
                             pkt.as_ptr() as *const c_void,
@@ -926,7 +1170,7 @@ fn spawn_net_manager_thread(
                             &mut sent_imm,
                             &addr,
                         );
-                    }
+                    },
                 }
             }
 
@@ -947,4 +1191,153 @@ fn spawn_net_manager_thread(
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_targeted_filter_handles_global_combinations() {
+        let mut dl_tcp = BTreeSet::new();
+        dl_tcp.insert(50000);
+        let mut ul_udp = BTreeSet::new();
+        ul_udp.insert(53);
+        let empty = BTreeSet::new();
+
+        assert_eq!(
+            build_targeted_filter(&dl_tcp, &empty, &empty, &ul_udp, true, true),
+            Some("!loopback and (tcp or udp)".to_string())
+        );
+        assert_eq!(
+            build_targeted_filter(&empty, &empty, &empty, &empty, true, false),
+            Some("(!loopback and inbound and (tcp or udp))".to_string())
+        );
+        assert_eq!(
+            build_targeted_filter(&empty, &empty, &empty, &empty, false, true),
+            Some("(!loopback and outbound and (tcp or udp))".to_string())
+        );
+        assert_eq!(
+            build_targeted_filter(&dl_tcp, &empty, &empty, &ul_udp, true, false),
+            Some(
+                "(!loopback and inbound and (tcp or udp)) or (outbound and ((udp.SrcPort == 53)))"
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            build_targeted_filter(&dl_tcp, &empty, &empty, &ul_udp, false, false),
+            Some(
+                "(inbound and ((tcp.DstPort == 50000))) or (outbound and ((udp.SrcPort == 53)))"
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            build_targeted_filter(&empty, &empty, &empty, &empty, false, false),
+            None
+        );
+    }
+
+    #[test]
+    fn schedule_packet_dual_enforces_both_and_drops_atomically() {
+        let now = Instant::now();
+        let mut buckets: HashMap<(BucketKey, bool), BucketState> = HashMap::new();
+        let app_lim = Some(DirectionLimit {
+            app_key_hash: 42,
+            rate_bps: 100_000.0,
+        });
+
+        // Pre-fill global bucket close to drop ceiling so the next packet drops on global.
+        buckets.insert(
+            (BucketKey::Global, false),
+            BucketState {
+                next_available: now + Duration::from_millis(290),
+            },
+        );
+        let initial_app = now + Duration::from_millis(10);
+        buckets.insert(
+            (BucketKey::App(42), false),
+            BucketState {
+                next_available: initial_app,
+            },
+        );
+
+        let dec = schedule_packet_dual(now, 1500, false, app_lim, Some(100_000.0), &mut buckets);
+        assert_eq!(dec, ScheduleDecision::Drop);
+        // App bucket must NOT have been charged on atomic drop.
+        assert_eq!(
+            buckets[&(BucketKey::App(42), false)].next_available,
+            initial_app
+        );
+
+        // Now reset buckets and ensure dual scheduling picks max(app_t, global_t).
+        buckets.clear();
+        buckets.insert(
+            (BucketKey::App(42), false),
+            BucketState {
+                next_available: now + Duration::from_millis(20),
+            },
+        );
+        buckets.insert(
+            (BucketKey::Global, false),
+            BucketState {
+                next_available: now + Duration::from_millis(60),
+            },
+        );
+        match schedule_packet_dual(now, 1000, false, app_lim, Some(100_000.0), &mut buckets) {
+            ScheduleDecision::Delay(t) => {
+                assert_eq!(t, buckets[&(BucketKey::Global, false)].next_available);
+                assert!(t > buckets[&(BucketKey::App(42), false)].next_available);
+            }
+            other => panic!("expected Delay, got {other:?}"),
+        }
+
+        // Global-only enforcement when app_lim is None.
+        buckets.clear();
+        buckets.insert(
+            (BucketKey::Global, true),
+            BucketState {
+                next_available: now + Duration::from_millis(10),
+            },
+        );
+        match schedule_packet_dual(now, 1000, true, None, Some(50_000.0), &mut buckets) {
+            ScheduleDecision::Delay(t) => {
+                assert_eq!(t, now + Duration::from_millis(30));
+            }
+            other => panic!("expected Delay for global-only, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn prevents_blocking_self_app_id() {
+        assert!(is_self_app_id(r"C:\ProgramData\nnShaper\bin\nnshaperd.exe"));
+        assert!(is_self_app_id(r"\\?\c:/Program Files/nnShaper/nnshaper-win.exe"));
+        assert!(!is_self_app_id(r"C:\Windows\System32\svchost.exe"));
+
+        let mut eng = ShaperEngine::new(true);
+        eng.set_rule(AppRule {
+            app_id: r"C:\ProgramData\nnShaper\bin\nnshaperd.exe".into(),
+            download_limit_bps: None,
+            upload_limit_bps: None,
+            blocked: true,
+        });
+        assert!(eng.rules.is_empty());
+
+        eng.apply_persisted_state(PersistedState {
+            version: STATE_SCHEMA_VERSION,
+            enabled: true,
+            rules: vec![AppRule {
+                app_id: r"C:\Program Files\nnShaper\nnshaper-win.exe".into(),
+                download_limit_bps: Some(2_000_000),
+                upload_limit_bps: None,
+                blocked: true,
+            }],
+            global_rule: None,
+        });
+        let stored = eng
+            .rules
+            .get(r"C:\Program Files\nnShaper\nnshaper-win.exe")
+            .expect("limit preserved");
+        assert!(!stored.blocked);
+        assert_eq!(stored.download_limit_bps, Some(2_000_000));
+    }
 }

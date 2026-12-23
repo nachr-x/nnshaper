@@ -36,12 +36,25 @@ export const strings = {
     t("Set a speed limit or block access", "设置限速或禁止联网", l),
   downloadLimit: (l: ResolvedLanguage) => t("Download Limit", "下载限速", l),
   uploadLimit: (l: ResolvedLanguage) => t("Upload Limit", "上传限速", l),
+  globalLimit: (l: ResolvedLanguage) => t("Global Limit", "整机限速", l),
+  clearGlobalLimit: (l: ResolvedLanguage) => t("Clear Limit", "清除限速", l),
+  globalLimitHelp: (l: ResolvedLanguage) =>
+    t("Configure system-wide bandwidth limit", "配置整机总带宽上限", l),
   unlimited: (l: ResolvedLanguage) => t("Unlimited", "无限制", l),
   maxLimitWarning: (maxLabel: string, l: ResolvedLanguage) =>
     t(`Max limit: ${maxLabel}`, `速率上限：最大 ${maxLabel}`, l),
   blockNetwork: (l: ResolvedLanguage) => t("Block Network", "禁止联网", l),
   blockNetworkDesc: (l: ResolvedLanguage) =>
     t("Block all network traffic", "阻断该应用的全部网络流量", l),
+  blockSelfDisabled: (l: ResolvedLanguage) =>
+    t("nnShaper cannot block itself", "无法阻断 nnShaper 自身", l),
+  criticalBlockWarn: (name: string, l: ResolvedLanguage) =>
+    t(
+      `Blocking ${name} may disrupt DNS, DHCP, or core system networking and disconnect this machine.`,
+      `阻断 ${name} 可能影响 DNS、DHCP 等系统核心网络服务，导致整机断网。`,
+      l
+    ),
+  blockAnyway: (l: ResolvedLanguage) => t("Block Anyway", "仍要拦截", l),
   cancel: (l: ResolvedLanguage) => t("Cancel", "取消", l),
   clearRule: (l: ResolvedLanguage) => t("Clear Rule", "清除规则", l),
   emptyActive: (l: ResolvedLanguage) =>

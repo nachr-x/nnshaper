@@ -738,6 +738,7 @@ impl MonitorState {
             shaper_available: shaper.available,
             history: self.history.iter().cloned().collect(),
             apps: list,
+            global_rule: shaper.global_rule.clone(),
         }
     }
 }

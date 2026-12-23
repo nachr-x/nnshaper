@@ -23,8 +23,8 @@ use nnshaperd::protocol::AppTrafficEntry;
 
 use client::{IpcClient, DEFAULT_SOCKET_PATH};
 use format::{
-    print_apps_table, print_rule_echo, print_rules_table, print_simple_action, print_status,
-    MutationKind,
+    print_apps_table, print_global_rule_echo, print_rule_echo, print_rules_table,
+    print_simple_action, print_status, MutationKind,
 };
 use rate::{parse_rate_spec, DisplayUnit, RateSpec};
 use resolve::resolve_target;
@@ -179,6 +179,8 @@ fn run() -> Result<(), CliError> {
             print_rules_table(&apps, opts.unit, opts.json);
         }
         "limit" => cmd_limit(cmd_args, &opts)?,
+        "global-limit" => cmd_global_limit(cmd_args, &opts)?,
+        "global-clear" => cmd_global_clear(cmd_args, &opts)?,
         "unlimit" => cmd_simple_target(cmd_args, &opts, MutationKind::Unlimit)?,
         "block" => cmd_simple_target(cmd_args, &opts, MutationKind::Block)?,
         "unblock" => cmd_simple_target(cmd_args, &opts, MutationKind::Unblock)?,
@@ -335,6 +337,92 @@ fn cmd_limit(args: &[String], opts: &GlobalOpts) -> Result<(), CliError> {
     Ok(())
 }
 
+fn cmd_global_limit(args: &[String], opts: &GlobalOpts) -> Result<(), CliError> {
+    let mut down_spec: Option<RateSpec> = None;
+    let mut up_spec: Option<RateSpec> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        match arg {
+            "--down" | "-d" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| CliError::Usage("Missing value for '--down'.".to_string()))?;
+                down_spec = Some(parse_rate_spec(val).map_err(CliError::Usage)?);
+                i += 1;
+            }
+            "--up" | "-u" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| CliError::Usage("Missing value for '--up'.".to_string()))?;
+                up_spec = Some(parse_rate_spec(val).map_err(CliError::Usage)?);
+                i += 1;
+            }
+            s if s.starts_with("--down=") => {
+                let val = &s["--down=".len()..];
+                down_spec = Some(parse_rate_spec(val).map_err(CliError::Usage)?);
+            }
+            s if s.starts_with("--up=") => {
+                let val = &s["--up=".len()..];
+                up_spec = Some(parse_rate_spec(val).map_err(CliError::Usage)?);
+            }
+            other => {
+                return Err(CliError::Usage(format!(
+                    "Unexpected argument '{other}' for 'global-limit'."
+                )));
+            }
+        }
+        i += 1;
+    }
+
+    if down_spec.is_none() && up_spec.is_none() {
+        return Err(CliError::Usage(
+            "Specify at least one of '--down <rate>' or '--up <rate>'.".to_string(),
+        ));
+    }
+
+    let mut client = IpcClient::connect(&opts.socket).map_err(CliError::Runtime)?;
+    maybe_warn_version(&mut client, opts.json);
+    let snapshot = client.get_snapshot().map_err(CliError::Runtime)?;
+    let existing = snapshot.global_rule.as_ref();
+
+    let new_down = match down_spec {
+        Some(RateSpec::Clear) => None,
+        Some(RateSpec::Limit(bps)) => Some(bps),
+        None => existing.and_then(|r| r.download_limit_bps),
+    };
+    let new_up = match up_spec {
+        Some(RateSpec::Clear) => None,
+        Some(RateSpec::Limit(bps)) => Some(bps),
+        None => existing.and_then(|r| r.upload_limit_bps),
+    };
+
+    client
+        .set_global_rule(new_down, new_up)
+        .map_err(CliError::Runtime)?;
+    let after = client.get_snapshot().map_err(CliError::Runtime)?;
+    print_global_rule_echo(&after, opts.json, opts.quiet);
+    Ok(())
+}
+
+fn cmd_global_clear(args: &[String], opts: &GlobalOpts) -> Result<(), CliError> {
+    if !args.is_empty() {
+        return Err(CliError::Usage(format!(
+            "Unexpected argument '{}' for 'global-clear'.",
+            args[0]
+        )));
+    }
+    let mut client = IpcClient::connect(&opts.socket).map_err(CliError::Runtime)?;
+    maybe_warn_version(&mut client, opts.json);
+    client
+        .set_global_rule(None, None)
+        .map_err(CliError::Runtime)?;
+    let after = client.get_snapshot().map_err(CliError::Runtime)?;
+    print_global_rule_echo(&after, opts.json, opts.quiet);
+    Ok(())
+}
+
 fn cmd_simple_target(
     args: &[String],
     opts: &GlobalOpts,
@@ -484,6 +572,9 @@ COMMANDS:
     rules                                  List active throttle and block rules
     limit <target> [--down <rate>] [--up <rate>] [--bin]
                                            Set download/upload limits (preserves other direction)
+    global-limit [--down <rate>] [--up <rate>]
+                                           Set system-wide bandwidth limit
+    global-clear                           Clear system-wide bandwidth limit
     unlimit <target> [--bin]               Clear speed limits (preserves blocked state)
     block <target> [--bin]                 Block network access (preserves speed limits)
     unblock <target> [--bin]               Unblock network access (preserves speed limits)

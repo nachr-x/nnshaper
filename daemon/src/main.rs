@@ -90,17 +90,20 @@ fn sync_shaper_once(monitor: &Arc<Mutex<MonitorState>>, shaper: &Arc<Mutex<Shape
         Err(_) => return,
     };
 
-    let inputs = if rule_keys.is_empty() {
-        HashMap::new()
-    } else {
-        match monitor.lock() {
-            Ok(mut m) => m.collect_shaper_inputs(&rule_keys),
-            Err(_) => return,
+    let (inputs, primary_if) = match monitor.lock() {
+        Ok(mut m) => {
+            let collected = if rule_keys.is_empty() {
+                HashMap::new()
+            } else {
+                m.collect_shaper_inputs(&rule_keys)
+            };
+            (collected, m.primary_interface.clone())
         }
+        Err(_) => return,
     };
 
     if let Ok(mut s) = shaper.lock() {
-        s.sync_with_inputs(&inputs);
+        s.sync_with_inputs(&inputs, &primary_if);
     }
 }
 
@@ -312,7 +315,7 @@ pub fn main() {
                     }
                     let has_active_rules = shaper_eng
                         .lock()
-                        .map(|s| s.enabled && !s.rules.is_empty())
+                        .map(|s| s.enabled && (!s.rules.is_empty() || s.has_global_rule()))
                         .unwrap_or(false);
                     if !ntstat_active || has_active_rules {
                         sync_shaper_once(&shaper_mon, &shaper_eng);

@@ -4,6 +4,8 @@ import ServiceManagement
 
 @MainActor
 final class AppStore: ObservableObject {
+    static let globalRuleEditorKey = "__global__"
+
     @Published var snapshot: DaemonSnapshot = .empty
     @Published var menuBarRxBps: UInt64 = 0
     @Published var menuBarTxBps: UInt64 = 0
@@ -16,16 +18,24 @@ final class AppStore: ObservableObject {
         didSet {
             if oldValue != selectedFilter {
                 stagedApps.removeAll()
+                pendingBlockConfirmAppId = nil
             }
         }
     }
+    @Published var pendingBlockConfirmAppId: String? = nil
     @Published var searchText: String = ""
     @Published var expandedAppId: String? {
         didSet {
-            if activeLimitEditor?.appId != expandedAppId {
+            if expandedAppId != nil && isGlobalLimitExpanded {
+                isGlobalLimitExpanded = false
+            }
+            if activeLimitEditor?.appId != expandedAppId && !(isGlobalLimitExpanded && activeLimitEditor?.appId == Self.globalRuleEditorKey) {
                 activeLimitEditor = nil
             }
             if oldValue != expandedAppId {
+                if pendingBlockConfirmAppId != expandedAppId {
+                    pendingBlockConfirmAppId = nil
+                }
                 pruneCompletedStagedApps(using: snapshot.apps)
                 if selectedFilter == .active,
                    let oldId = oldValue,
@@ -34,6 +44,21 @@ final class AppStore: ObservableObject {
                 }
             }
             syncInteractionFreeze()
+        }
+    }
+    @Published var isGlobalLimitExpanded: Bool = false {
+        didSet {
+            if isGlobalLimitExpanded {
+                if expandedAppId != nil {
+                    expandedAppId = nil
+                }
+            } else if oldValue {
+                if activeLimitEditor?.appId == Self.globalRuleEditorKey {
+                    activeLimitEditor = nil
+                }
+                draftDlSlider.removeValue(forKey: Self.globalRuleEditorKey)
+                draftUlSlider.removeValue(forKey: Self.globalRuleEditorKey)
+            }
         }
     }
     @Published var hoveredAppId: String? {
@@ -145,6 +170,8 @@ final class AppStore: ObservableObject {
         isSortGraceFrozen = false
         hoveredAppId = nil
         expandedAppId = nil
+        isGlobalLimitExpanded = false
+        pendingBlockConfirmAppId = nil
         stagedApps.removeAll()
         activeLimitEditor = nil
         lastActivelyInteracting = false
@@ -159,6 +186,8 @@ final class AppStore: ObservableObject {
         isHoveringAppList = false
         isSortGraceFrozen = false
         hoveredAppId = nil
+        isGlobalLimitExpanded = false
+        pendingBlockConfirmAppId = nil
         stagedApps.removeAll()
         activeLimitEditor = nil
         lastActivelyInteracting = false
@@ -332,29 +361,79 @@ final class AppStore: ObservableObject {
                 onOpenSettings?()
                 return
             }
-            stagedApps.removeAll()
-            let targets = resolvedApps.map { resolved -> (appId: String, dl: UInt64?, ul: UInt64?) in
-                let rule = existingById[resolved.appId]?.rule
-                return (resolved.appId, rule?.downloadLimitBps, rule?.uploadLimitBps)
-            }
-            let firstAppId = resolvedApps[0].appId
-            let isSingle = (resolvedApps.count == 1)
-            let client = self.daemonClient
-            workerQueue.async { [weak self] in
-                guard let self else { return }
-                for target in targets {
-                    _ = client.setRule(
-                        appId: target.appId,
-                        downloadLimitBps: target.dl,
-                        uploadLimitBps: target.ul,
-                        blocked: true
-                    )
+            var normalTargets: [(appId: String, dl: UInt64?, ul: UInt64?)] = []
+            var criticalApps: [AppIdentityResolver.ResolvedApp] = []
+            for resolved in resolvedApps {
+                let prot = AppBlockGuard.protection(for: resolved.appId)
+                if prot == .selfApp {
+                    continue
                 }
-                if let snap = client.getSnapshot() {
-                    DispatchQueue.main.async {
-                        self.applySnapshot(snap)
-                        self.expandedAppId = isSingle ? firstAppId : nil
-                        self.requestScrollFocus(to: firstAppId)
+                let existing = existingById[resolved.appId]
+                if prot == .critical && existing?.isBlocked != true {
+                    criticalApps.append(resolved)
+                } else {
+                    let rule = existing?.rule
+                    normalTargets.append((resolved.appId, rule?.downloadLimitBps, rule?.uploadLimitBps))
+                }
+            }
+
+            if !criticalApps.isEmpty {
+                var newlyStaged: [AppTrafficEntry] = []
+                for resolved in criticalApps {
+                    if let existing = existingById[resolved.appId] {
+                        newlyStaged.append(existing)
+                    } else {
+                        newlyStaged.append(AppTrafficEntry(
+                            appId: resolved.appId,
+                            name: resolved.name,
+                            bundlePath: resolved.bundlePath,
+                            rxBps: 0,
+                            txBps: 0,
+                            sessionRxBytes: 0,
+                            sessionTxBytes: 0,
+                            pids: [],
+                            activePortsCount: 0,
+                            rule: nil,
+                            lastActiveUnixMs: 0
+                        ))
+                    }
+                }
+                let existingStagedIds = Set(stagedApps.map(\.appId))
+                stagedApps.insert(
+                    contentsOf: newlyStaged.filter { !existingStagedIds.contains($0.appId) },
+                    at: 0
+                )
+                let firstCriticalId = criticalApps[0].appId
+                expandedAppId = firstCriticalId
+                pendingBlockConfirmAppId = firstCriticalId
+                requestScrollFocus(to: firstCriticalId)
+            } else {
+                stagedApps.removeAll()
+            }
+
+            if !normalTargets.isEmpty {
+                let firstAppId = normalTargets[0].appId
+                let isSingle = (normalTargets.count == 1 && criticalApps.isEmpty)
+                let shouldFocusNormal = criticalApps.isEmpty
+                let client = self.daemonClient
+                workerQueue.async { [weak self] in
+                    guard let self else { return }
+                    for target in normalTargets {
+                        _ = client.setRule(
+                            appId: target.appId,
+                            downloadLimitBps: target.dl,
+                            uploadLimitBps: target.ul,
+                            blocked: true
+                        )
+                    }
+                    if let snap = client.getSnapshot() {
+                        DispatchQueue.main.async {
+                            self.applySnapshot(snap)
+                            if shouldFocusNormal {
+                                self.expandedAppId = isSingle ? firstAppId : nil
+                                self.requestScrollFocus(to: firstAppId)
+                            }
+                        }
                     }
                 }
             }
@@ -698,7 +777,29 @@ final class AppStore: ObservableObject {
     }
 
     var hasAnyRules: Bool {
-        snapshot.apps.contains { $0.rule?.hasActiveLimit == true }
+        snapshot.globalRule?.hasActiveLimit == true
+            || snapshot.apps.contains { $0.rule?.hasActiveLimit == true }
+    }
+
+    func setGlobalRule(downloadLimitBps: UInt64?, uploadLimitBps: UInt64?) {
+        guard isDaemonConnected else {
+            daemonActionMessage = .requiresDaemon
+            onOpenSettings?()
+            return
+        }
+        let client = self.daemonClient
+        workerQueue.async { [weak self] in
+            guard let self else { return }
+            _ = client.setGlobalRule(
+                downloadLimitBps: downloadLimitBps,
+                uploadLimitBps: uploadLimitBps
+            )
+            if let snap = client.getSnapshot() {
+                DispatchQueue.main.async {
+                    self.applySnapshot(snap)
+                }
+            }
+        }
     }
 
     func resetAllRules() {

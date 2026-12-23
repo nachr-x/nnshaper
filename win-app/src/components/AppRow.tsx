@@ -5,6 +5,7 @@ import {
   bpsFromSlider,
   formatLimitBadgeRate,
   formatRate,
+  getBlockProtection,
   parseCustomRateInput,
   presetOptions,
   sliderFromBps,
@@ -20,6 +21,8 @@ interface AppRowProps {
   isExpanded: boolean;
   isStagedPreset: boolean;
   shaperAvailable: boolean;
+  confirmingBlock: boolean;
+  onConfirmingBlockChange: (confirming: boolean) => void;
   onHoverChange: (hovered: boolean) => void;
   onToggleExpand: () => void;
   onApplyRule: (dlBps: number | null, ulBps: number | null, blocked: boolean) => Promise<void> | void;
@@ -32,6 +35,8 @@ export const AppRow: React.FC<AppRowProps> = ({
   isExpanded,
   isStagedPreset,
   shaperAvailable,
+  confirmingBlock,
+  onConfirmingBlockChange,
   onHoverChange,
   onToggleExpand,
   onApplyRule,
@@ -81,6 +86,7 @@ export const AppRow: React.FC<AppRowProps> = ({
   }, [app.app_id, speedUnit, isExpanded]);
 
   const isBlocked = app.rule?.blocked ?? false;
+  const protection = getBlockProtection(app.app_id);
   const dlLimit = app.rule?.download_limit_bps ?? null;
   const ulLimit = app.rule?.upload_limit_bps ?? null;
 
@@ -302,25 +308,60 @@ export const AppRow: React.FC<AppRowProps> = ({
           {renderLimitSection("download")}
           {renderLimitSection("upload")}
           <div className="divider" />
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
             <div>
               <div style={{ fontSize: 11.5, fontWeight: 600 }}>
                 {strings.blockNetwork(lang)}
               </div>
               <div style={{ fontSize: 10.5, color: "var(--on-surface-variant)" }}>
-                {strings.blockNetworkDesc(lang)}
+                {protection === "self"
+                  ? strings.blockSelfDisabled(lang)
+                  : strings.blockNetworkDesc(lang)}
               </div>
             </div>
             <label className="switch danger">
               <input
                 type="checkbox"
                 checked={isBlocked}
-                disabled={!shaperAvailable}
-                onChange={(e) => onApplyRule(dlLimit, ulLimit, e.target.checked)}
+                disabled={!shaperAvailable || protection === "self"}
+                onChange={(e) => {
+                  const wantBlock = e.target.checked;
+                  if (wantBlock && protection === "critical" && !isBlocked) {
+                    onConfirmingBlockChange(true);
+                    return;
+                  }
+                  onConfirmingBlockChange(false);
+                  void onApplyRule(dlLimit, ulLimit, wantBlock);
+                }}
               />
               <span className="slider-track" />
             </label>
           </div>
+          {confirmingBlock && !isBlocked && (
+            <div className="critical-block-warn">
+              <div className="critical-block-warn-text">
+                <span>⚠</span>
+                <span>{strings.criticalBlockWarn(app.name, lang)}</span>
+              </div>
+              <div className="critical-block-warn-actions">
+                <button
+                  className="inline-btn"
+                  onClick={() => onConfirmingBlockChange(false)}
+                >
+                  {strings.cancel(lang)}
+                </button>
+                <button
+                  className="inline-btn danger"
+                  onClick={() => {
+                    onConfirmingBlockChange(false);
+                    void onApplyRule(dlLimit, ulLimit, true);
+                  }}
+                >
+                  {strings.blockAnyway(lang)}
+                </button>
+              </div>
+            </div>
+          )}
           {(app.rule != null || isStagedPreset) && (
             <div style={{ display: "flex", justifyContent: "flex-end" }}>
               <button

@@ -219,3 +219,24 @@ export function parseCustomRateInput(text: string, unit: SpeedUnit): CustomRateP
   }
   return { kind: "valid", bps: Math.max(1024, rounded) };
 }
+
+export type BlockProtection = "none" | "critical" | "self";
+
+const CRITICAL_WIN_SYSTEM_EXE_RE =
+  /^[a-z]:\\windows\\system32\\(svchost|lsass|services|wininit|csrss|smss|winlogon)\.exe$/;
+
+export function getBlockProtection(appId: string): BlockProtection {
+  const norm = appId
+    .trim()
+    .replace(/\//g, "\\")
+    .replace(/^\\\\\?\\/, "")
+    .toLowerCase();
+  const base = norm.split("\\").pop() ?? norm;
+  if (base === "nnshaperd.exe" || base === "nnshaper-win.exe") {
+    return "self";
+  }
+  if (CRITICAL_WIN_SYSTEM_EXE_RE.test(norm)) {
+    return "critical";
+  }
+  return "none";
+}

@@ -4,6 +4,11 @@ export type SpeedUnit = "MB/s" | "Mbps";
 export type AppFilterTab = "active" | "limited" | "blocked";
 export type LimitDirection = "download" | "upload";
 
+export interface GlobalRule {
+  download_limit_bps: number | null;
+  upload_limit_bps: number | null;
+}
+
 export interface AppRule {
   app_id: string;
   download_limit_bps: number | null;
@@ -40,6 +45,7 @@ export interface DaemonSnapshot {
   shaper_available: boolean;
   history: SpeedPoint[];
   apps: AppTrafficEntry[];
+  global_rule?: GlobalRule | null;
 }
 
 export interface SnapshotPayload {

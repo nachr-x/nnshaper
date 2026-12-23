@@ -104,6 +104,18 @@ impl IpcClient {
         Ok(())
     }
 
+    pub fn set_global_rule(
+        &mut self,
+        download_limit_bps: Option<u64>,
+        upload_limit_bps: Option<u64>,
+    ) -> Result<(), String> {
+        self.send(&Request::SetGlobalRule {
+            download_limit_bps,
+            upload_limit_bps,
+        })?;
+        Ok(())
+    }
+
     pub fn reset_all(&mut self) -> Result<(), String> {
         self.send(&Request::ResetAll)?;
         Ok(())

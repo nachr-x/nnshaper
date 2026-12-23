@@ -4,9 +4,11 @@ use std::process::{Command, Stdio};
 
 use crate::config::{PersistedState, STATE_SCHEMA_VERSION};
 use crate::ffi;
-use crate::protocol::AppRule;
+use crate::protocol::{AppRule, GlobalRule};
 
 const PF_ANCHOR: &str = "com.apple/nnshaper";
+const PIPE_GLOBAL_DL: u32 = 198;
+const PIPE_GLOBAL_UL: u32 = 199;
 const PIPE_BASE: u32 = 200;
 
 /// XNU dummynet `dn_pipe.bandwidth` is signed 32-bit bit/s (INT32_MAX = 2,147,483,647).
@@ -37,6 +39,7 @@ pub struct ShaperEngine {
     pub enabled: bool,
     pub available: bool,
     pub rules: HashMap<String, AppRule>,
+    pub global_rule: Option<GlobalRule>,
     /// app_id -> base pipe id (download = base, upload = base + 1)
     pipe_allocs: HashMap<String, u32>,
     next_pipe_slot: u32,
@@ -45,6 +48,11 @@ pub struct ShaperEngine {
     pf_token: Option<String>,
     last_ruleset: String,
     pub active_ports_by_app: HashMap<String, usize>,
+}
+
+pub fn is_self_app_id(app_id: &str) -> bool {
+    let lower = app_id.trim().to_ascii_lowercase();
+    lower == "bin:nnshaperd" || lower == "bin:nnshaper" || lower.ends_with("/nnshaper.app")
 }
 
 impl ShaperEngine {
@@ -61,6 +69,7 @@ impl ShaperEngine {
             enabled: true,
             available,
             rules: HashMap::new(),
+            global_rule: None,
             pipe_allocs: HashMap::new(),
             next_pipe_slot: 0,
             active_pipe_kbits: HashMap::new(),
@@ -74,12 +83,39 @@ impl ShaperEngine {
         if rule.app_id.trim().is_empty() {
             return;
         }
+        if rule.blocked && is_self_app_id(&rule.app_id) {
+            rule.blocked = false;
+        }
         rule.download_limit_bps = rule.download_limit_bps.map(|v| v.min(MAX_LIMIT_BPS));
         rule.upload_limit_bps = rule.upload_limit_bps.map(|v| v.min(MAX_LIMIT_BPS));
         if !rule.blocked && rule.download_limit_bps.is_none() && rule.upload_limit_bps.is_none() {
             self.rules.remove(&rule.app_id);
         } else {
             self.rules.insert(rule.app_id.clone(), rule);
+        }
+    }
+
+    pub fn has_global_rule(&self) -> bool {
+        self.global_rule
+            .as_ref()
+            .map(|g| g.has_limit())
+            .unwrap_or(false)
+    }
+
+    pub fn set_global_rule(
+        &mut self,
+        download_limit_bps: Option<u64>,
+        upload_limit_bps: Option<u64>,
+    ) {
+        let dl = download_limit_bps.map(|v| v.min(MAX_LIMIT_BPS));
+        let ul = upload_limit_bps.map(|v| v.min(MAX_LIMIT_BPS));
+        if dl.is_none() && ul.is_none() {
+            self.global_rule = None;
+        } else {
+            self.global_rule = Some(GlobalRule {
+                download_limit_bps: dl,
+                upload_limit_bps: ul,
+            });
         }
     }
 
@@ -90,6 +126,7 @@ impl ShaperEngine {
             version: STATE_SCHEMA_VERSION,
             enabled: self.enabled,
             rules,
+            global_rule: self.global_rule.clone(),
         }
     }
 
@@ -99,10 +136,16 @@ impl ShaperEngine {
         for rule in state.rules {
             self.set_rule(rule);
         }
+        if let Some(g) = state.global_rule {
+            self.set_global_rule(g.download_limit_bps, g.upload_limit_bps);
+        } else {
+            self.global_rule = None;
+        }
     }
 
     pub fn reset_all(&mut self) {
         self.rules.clear();
+        self.global_rule = None;
     }
 
     pub fn set_enabled(&mut self, enabled: bool) {
@@ -121,7 +164,11 @@ impl ShaperEngine {
 
     /// Synchronizes live sockets combining real-time `ntstat` ports with `proc_pidfdinfo` fallback,
     /// updating dnctl pipes + pf anchor only when the rendered ruleset or pipe bandwidth changes.
-    pub fn sync_with_inputs(&mut self, inputs: &HashMap<String, AppSyncInput>) {
+    pub fn sync_with_inputs(
+        &mut self,
+        inputs: &HashMap<String, AppSyncInput>,
+        primary_interface: &str,
+    ) {
         let mut ports_cache: Vec<ResolvedAppPorts> = Vec::new();
         self.active_ports_by_app.clear();
 
@@ -170,16 +217,31 @@ impl ShaperEngine {
             return;
         }
 
-        if !self.enabled || self.rules.is_empty() {
+        let has_global = self.has_global_rule();
+        if !self.enabled || (self.rules.is_empty() && !has_global) {
             self.clear_pf_anchor(false);
             self.prune_unused_pipes(&HashMap::new());
             self.release_pf_token();
             return;
         }
 
-        // Ensure pipes are allocated & configured for throttled apps
+        let global_dl = self.global_rule.as_ref().and_then(|g| g.download_limit_bps);
+        let global_ul = self.global_rule.as_ref().and_then(|g| g.upload_limit_bps);
+
+        // Ensure pipes are allocated & configured for throttled apps and global limits
         let mut desired_pipes: HashMap<u32, u64> = HashMap::new();
         let mut pipe_map: HashMap<String, (Option<u32>, Option<u32>)> = HashMap::new();
+
+        let global_dl_pipe = global_dl.map(|bps| {
+            let kbit = bps_to_kbit(bps);
+            desired_pipes.insert(PIPE_GLOBAL_DL, kbit);
+            PIPE_GLOBAL_DL
+        });
+        let global_ul_pipe = global_ul.map(|bps| {
+            let kbit = bps_to_kbit(bps);
+            desired_pipes.insert(PIPE_GLOBAL_UL, kbit);
+            PIPE_GLOBAL_UL
+        });
 
         for app_id in &app_ids {
             let Some((blocked, dl_bps, ul_bps)) = self
@@ -194,12 +256,14 @@ impl ShaperEngine {
             }
             let base = self.alloc_pipe_base(app_id);
             let dl_pipe = dl_bps.map(|bps| {
-                let kbit = bps_to_kbit(bps);
+                let eff_bps = effective_app_pipe_bps(bps, global_dl);
+                let kbit = bps_to_kbit(eff_bps);
                 desired_pipes.insert(base, kbit);
                 base
             });
             let ul_pipe = ul_bps.map(|bps| {
-                let kbit = bps_to_kbit(bps);
+                let eff_bps = effective_app_pipe_bps(bps, global_ul);
+                let kbit = bps_to_kbit(eff_bps);
                 desired_pipes.insert(base + 1, kbit);
                 base + 1
             });
@@ -216,7 +280,13 @@ impl ShaperEngine {
         }
 
         // Render and apply pf ruleset if changed before deleting any unused pipes
-        let ruleset = render_pf_ruleset(&ports_cache, &self.rules, &pipe_map);
+        let ruleset = render_pf_ruleset(
+            &ports_cache,
+            &self.rules,
+            &pipe_map,
+            (global_dl_pipe, global_ul_pipe),
+            primary_interface,
+        );
         if ruleset != self.last_ruleset {
             if ruleset.is_empty() {
                 self.clear_pf_anchor(false);
@@ -362,10 +432,31 @@ fn format_port_spec(ports: &BTreeSet<u16>) -> String {
     }
 }
 
+pub fn pf_global_iface_clause(primary_interface: &str) -> String {
+    let trimmed = primary_interface.trim();
+    let valid = !trimmed.is_empty()
+        && trimmed != "--"
+        && trimmed != "lo0"
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'));
+    if valid {
+        format!("on {trimmed}")
+    } else {
+        "on ! lo0".to_string()
+    }
+}
+
+pub fn effective_app_pipe_bps(app_bps: u64, global_bps: Option<u64>) -> u64 {
+    global_bps.map(|g| app_bps.min(g)).unwrap_or(app_bps)
+}
+
 pub fn render_pf_ruleset(
     ports_list: &[ResolvedAppPorts],
     rules: &HashMap<String, AppRule>,
     pipe_map: &HashMap<String, (Option<u32>, Option<u32>)>,
+    global_pipes: (Option<u32>, Option<u32>),
+    primary_interface: &str,
 ) -> String {
     let mut lines: Vec<String> = Vec::new();
 
@@ -443,6 +534,27 @@ pub fn render_pf_ruleset(
                     ));
                 }
             }
+        }
+    }
+
+    let (global_dl_pipe, global_ul_pipe) = global_pipes;
+    if global_dl_pipe.is_some() || global_ul_pipe.is_some() {
+        let iface_clause = pf_global_iface_clause(primary_interface);
+        if let Some(pipe_id) = global_dl_pipe {
+            lines.push(format!(
+                "dummynet in {iface_clause} proto tcp from any to any pipe {pipe_id}"
+            ));
+            lines.push(format!(
+                "dummynet in {iface_clause} proto udp from any to any pipe {pipe_id}"
+            ));
+        }
+        if let Some(pipe_id) = global_ul_pipe {
+            lines.push(format!(
+                "dummynet out {iface_clause} proto tcp from any to any pipe {pipe_id}"
+            ));
+            lines.push(format!(
+                "dummynet out {iface_clause} proto udp from any to any pipe {pipe_id}"
+            ));
         }
     }
 
@@ -594,7 +706,7 @@ mod tests {
         let mut pipe_map = HashMap::new();
         pipe_map.insert("/Applications/Google Chrome.app".into(), (Some(200), None));
 
-        let rendered = render_pf_ruleset(&ports, &rules, &pipe_map);
+        let rendered = render_pf_ruleset(&ports, &rules, &pipe_map, (None, None), "en0");
         assert!(rendered.contains("dummynet in quick proto tcp from any to any port { 59281, 59282 } pipe 200"));
         assert!(rendered.contains("block return-rst out quick proto tcp from any port { 59281, 59282 } to any"));
         assert!(rendered.contains("block drop in quick proto tcp from any to any port { 59281, 59282 }"));
@@ -622,7 +734,7 @@ mod tests {
                 blocked: true,
             },
         );
-        let rendered = render_pf_ruleset(&ports, &rules, &HashMap::new());
+        let rendered = render_pf_ruleset(&ports, &rules, &HashMap::new(), (None, None), "en0");
         assert!(rendered.contains("block drop quick proto tcp from any to any port 61000"));
         assert!(rendered.contains("block drop quick proto tcp from any port 61000 to any"));
         assert!(!rendered.contains("return-rst"));
@@ -649,7 +761,7 @@ mod tests {
         let mut pipe_map = HashMap::new();
         pipe_map.insert("bin:curl".into(), (Some(200), None));
 
-        assert_eq!(render_pf_ruleset(&ports, &rules, &pipe_map), "");
+        assert_eq!(render_pf_ruleset(&ports, &rules, &pipe_map, (None, None), "en0"), "");
     }
 
     #[test]
@@ -774,7 +886,13 @@ mod tests {
         let mut pipe_map = HashMap::new();
         pipe_map.insert("bin:throttled".into(), (Some(200), Some(201)));
 
-        let rendered = render_pf_ruleset(&ports, &rules, &pipe_map);
+        let rendered = render_pf_ruleset(
+            &ports,
+            &rules,
+            &pipe_map,
+            (Some(PIPE_GLOBAL_DL), Some(PIPE_GLOBAL_UL)),
+            "en0",
+        );
         assert!(!rendered.is_empty());
 
         let mut child = Command::new("/sbin/pfctl")
@@ -793,5 +911,91 @@ mod tests {
             "pfctl -nf - rejected rendered ruleset:\n{rendered}\nstderr: {}",
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    #[test]
+    fn renders_global_rules_scoped_to_primary_interface() {
+        let rendered = render_pf_ruleset(
+            &[],
+            &HashMap::new(),
+            &HashMap::new(),
+            (Some(PIPE_GLOBAL_DL), Some(PIPE_GLOBAL_UL)),
+            "en0",
+        );
+        assert!(rendered.contains("dummynet in on en0 proto tcp from any to any pipe 198"));
+        assert!(rendered.contains("dummynet in on en0 proto udp from any to any pipe 198"));
+        assert!(rendered.contains("dummynet out on en0 proto tcp from any to any pipe 199"));
+        assert!(rendered.contains("dummynet out on en0 proto udp from any to any pipe 199"));
+        assert!(!rendered.contains("lo0"));
+    }
+
+    #[test]
+    fn global_iface_clause_falls_back_safely() {
+        assert_eq!(pf_global_iface_clause("en0"), "on en0");
+        assert_eq!(pf_global_iface_clause("en15"), "on en15");
+        assert_eq!(pf_global_iface_clause("lo0"), "on ! lo0");
+        assert_eq!(pf_global_iface_clause("--"), "on ! lo0");
+        assert_eq!(pf_global_iface_clause(""), "on ! lo0");
+        assert_eq!(pf_global_iface_clause("en0; drop"), "on ! lo0");
+    }
+
+    #[test]
+    fn effective_app_pipe_bps_respects_global_cap() {
+        assert_eq!(effective_app_pipe_bps(5_000_000, Some(2_000_000)), 2_000_000);
+        assert_eq!(effective_app_pipe_bps(1_000_000, Some(2_000_000)), 1_000_000);
+        assert_eq!(effective_app_pipe_bps(5_000_000, None), 5_000_000);
+    }
+
+    #[test]
+    fn reset_all_clears_global_and_app_rules() {
+        let mut eng = ShaperEngine::new(true);
+        eng.set_rule(AppRule {
+            app_id: "bin:curl".into(),
+            download_limit_bps: Some(1_000_000),
+            upload_limit_bps: None,
+            blocked: false,
+        });
+        eng.set_global_rule(Some(5_000_000), Some(1_000_000));
+        assert!(eng.has_global_rule());
+        assert_eq!(eng.rules.len(), 1);
+
+        eng.reset_all();
+        assert!(!eng.has_global_rule());
+        assert_eq!(eng.global_rule, None);
+        assert!(eng.rules.is_empty());
+    }
+
+    #[test]
+    fn prevents_blocking_self_app_id() {
+        assert!(is_self_app_id("bin:nnshaperd"));
+        assert!(is_self_app_id("bin:nnshaper"));
+        assert!(is_self_app_id("/Applications/nnShaper.app"));
+        assert!(is_self_app_id(" /Users/test/build/nnShaper.app "));
+        assert!(!is_self_app_id("/Applications/Google Chrome.app"));
+        assert!(!is_self_app_id("bin:curl"));
+
+        let mut eng = ShaperEngine::new(true);
+        eng.set_rule(AppRule {
+            app_id: "/Applications/nnShaper.app".into(),
+            download_limit_bps: None,
+            upload_limit_bps: None,
+            blocked: true,
+        });
+        assert!(!eng.rules.contains_key("/Applications/nnShaper.app"));
+
+        eng.apply_persisted_state(PersistedState {
+            version: STATE_SCHEMA_VERSION,
+            enabled: true,
+            rules: vec![AppRule {
+                app_id: "bin:nnshaperd".into(),
+                download_limit_bps: Some(1_000_000),
+                upload_limit_bps: None,
+                blocked: true,
+            }],
+            global_rule: None,
+        });
+        let stored = eng.rules.get("bin:nnshaperd").expect("limit preserved");
+        assert!(!stored.blocked);
+        assert_eq!(stored.download_limit_bps, Some(1_000_000));
     }
 }

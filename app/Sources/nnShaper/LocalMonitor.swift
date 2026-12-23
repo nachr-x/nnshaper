@@ -117,7 +117,8 @@ final class LocalMonitor: @unchecked Sendable {
             shaperEnabled: false,
             shaperAvailable: false,
             history: history,
-            apps: appEntries
+            apps: appEntries,
+            globalRule: nil
         )
         lock.unlock()
         return snap

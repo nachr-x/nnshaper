@@ -180,6 +180,18 @@ enum L10n {
         t("now", "现在", lang)
     }
 
+    static func globalLimit(_ lang: ResolvedLanguage) -> String {
+        t("Global Limit", "整机限速", lang)
+    }
+
+    static func clearGlobalLimit(_ lang: ResolvedLanguage) -> String {
+        t("Clear Limit", "清除限速", lang)
+    }
+
+    static func helpGlobalLimit(_ lang: ResolvedLanguage) -> String {
+        t("Configure system-wide bandwidth limit", "配置整机总带宽上限", lang)
+    }
+
     // MARK: - Filter Row, Empty States & Footer
 
     static func tabActive(_ lang: ResolvedLanguage) -> String {
@@ -290,6 +302,22 @@ enum L10n {
 
     static func blockNetworkDesc(_ lang: ResolvedLanguage) -> String {
         t("Block all network traffic", "阻断该应用的全部网络流量", lang)
+    }
+
+    static func blockSelfDisabled(_ lang: ResolvedLanguage) -> String {
+        t("nnShaper cannot block itself", "无法阻断 nnShaper 自身", lang)
+    }
+
+    static func criticalBlockWarn(_ name: String, _ lang: ResolvedLanguage) -> String {
+        t(
+            "Blocking \(name) may disrupt DNS or core system networking and disconnect this Mac.",
+            "阻断 \(name) 可能影响 DNS 等系统核心网络服务，导致整机断网。",
+            lang
+        )
+    }
+
+    static func blockAnyway(_ lang: ResolvedLanguage) -> String {
+        t("Block Anyway", "仍要拦截", lang)
     }
 
     static func requiresDaemonInSettings(_ lang: ResolvedLanguage) -> String {

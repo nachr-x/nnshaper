@@ -135,7 +135,7 @@ where
         (watched, keys)
     };
 
-    let inputs = {
+    let (inputs, primary_if) = {
         let Ok(mut mon) = monitor.lock() else {
             return false;
         };
@@ -143,17 +143,18 @@ where
             mon.update_running_pids(pid_map);
         }
         mon.set_watched_rules(watched_set);
-        if rule_keys.is_empty() {
+        let collected = if rule_keys.is_empty() {
             HashMap::new()
         } else {
             mon.collect_shaper_inputs(&rule_keys)
-        }
+        };
+        (collected, mon.primary_interface.clone())
     };
 
     let Ok(mut shp) = shaper.lock() else {
         return false;
     };
-    shp.sync_with_inputs(&inputs);
+    shp.sync_with_inputs(&inputs, &primary_if);
     true
 }
 
@@ -204,6 +205,9 @@ fn dispatch_request(
             upload_limit_bps,
             blocked,
         } => {
+            if blocked && crate::shaper::is_self_app_id(&app_id) {
+                return Response::err("Cannot block nnShaper itself");
+            }
             let has_active_rule =
                 blocked || download_limit_bps.is_some() || upload_limit_bps.is_some();
             let updated = apply_rule_mutation(monitor, shaper, has_active_rule, |s| {
@@ -220,6 +224,21 @@ fn dispatch_request(
                 Response::ok_simple()
             } else {
                 Response::err("failed to update rule")
+            }
+        }
+        Request::SetGlobalRule {
+            download_limit_bps,
+            upload_limit_bps,
+        } => {
+            let updated = apply_rule_mutation(monitor, shaper, false, |s| {
+                s.set_global_rule(download_limit_bps, upload_limit_bps);
+            });
+
+            if updated {
+                state_store.persist_latest(shaper);
+                Response::ok_simple()
+            } else {
+                Response::err("failed to update global rule")
             }
         }
         Request::ResetAll => {

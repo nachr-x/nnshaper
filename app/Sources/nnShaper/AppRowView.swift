@@ -369,30 +369,108 @@ struct AppRowView: View {
     }
 
     private var blockActionSection: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L10n.blockNetwork(store.lang))
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundColor(Theme.onSurface)
-                Text(shaperAvailable ? L10n.blockNetworkDesc(store.lang) : L10n.requiresDaemonInSettings(store.lang))
-                    .font(.system(size: 10.5))
-                    .foregroundColor(Theme.onSurfaceVariant)
-                    .lineLimit(1)
+        let protection = AppBlockGuard.protection(for: app.appId)
+        let isConfirming = (store.pendingBlockConfirmAppId == app.appId && !app.isBlocked)
+        let desc: String = {
+            if protection == .selfApp {
+                return L10n.blockSelfDisabled(store.lang)
             }
-            Spacer()
-            Toggle(
-                "",
-                isOn: Binding(
-                    get: { app.isBlocked },
-                    set: { blocked in
-                        onApplyRule(app.rule?.downloadLimitBps, app.rule?.uploadLimitBps, blocked)
-                    }
+            return shaperAvailable ? L10n.blockNetworkDesc(store.lang) : L10n.requiresDaemonInSettings(store.lang)
+        }()
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.blockNetwork(store.lang))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(Theme.onSurface)
+                    Text(desc)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(Theme.onSurfaceVariant)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Toggle(
+                    "",
+                    isOn: Binding(
+                        get: { app.isBlocked },
+                        set: { blocked in
+                            if blocked && protection == .critical && !app.isBlocked {
+                                store.pendingBlockConfirmAppId = app.appId
+                                return
+                            }
+                            if store.pendingBlockConfirmAppId == app.appId {
+                                store.pendingBlockConfirmAppId = nil
+                            }
+                            onApplyRule(app.rule?.downloadLimitBps, app.rule?.uploadLimitBps, blocked)
+                        }
+                    )
                 )
-            )
-            .toggleStyle(.switch)
-            .controlSize(.mini)
-            .labelsHidden()
-            .tint(Theme.coralRed)
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .labelsHidden()
+                .tint(Theme.coralRed)
+                .disabled(protection == .selfApp)
+            }
+
+            if isConfirming {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(Theme.amberThrottle)
+                            .padding(.top, 1)
+                        Text(L10n.criticalBlockWarn(app.name, store.lang))
+                            .font(.system(size: 10.5))
+                            .foregroundColor(Theme.amberThrottle)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(spacing: 6) {
+                        Spacer()
+                        Button {
+                            store.pendingBlockConfirmAppId = nil
+                        } label: {
+                            Text(L10n.cancel(store.lang))
+                                .font(.system(size: 10.5, weight: .medium))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3.5)
+                                .background(Theme.surfaceContainerHigh)
+                                .foregroundColor(Theme.onSurfaceVariant)
+                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .stroke(Theme.outlineVariant.opacity(0.65), lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            store.pendingBlockConfirmAppId = nil
+                            onApplyRule(app.rule?.downloadLimitBps, app.rule?.uploadLimitBps, true)
+                        } label: {
+                            Text(L10n.blockAnyway(store.lang))
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3.5)
+                                .background(Theme.coralRed.opacity(0.18))
+                                .foregroundColor(Theme.coralRed)
+                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .stroke(Theme.coralRed.opacity(0.45), lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(8)
+                .background(Theme.amberThrottle.opacity(0.12))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(Theme.amberThrottle.opacity(0.35), lineWidth: 1)
+                )
+            }
         }
     }
 
